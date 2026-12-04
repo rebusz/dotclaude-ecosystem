@@ -64,7 +64,7 @@ The supervisor sets model and effort for every lane it dispatches; it cannot cha
 
 Effort defaults: Astra `pro` for R2/R3 plans and R3 reviews (escalation reason required), `xhigh` otherwise; Argon at High with readback; Codex `high` for R3, `medium` routine; agy `high`; Perplexity Thinking variants. `/coderpxC` = Opus writes the packet, Perplexity/Astra answer, a local CLI implements; `/fwf` = fixed matrix (Astra + Argon/Gemini + Perplexity) with Claude Opus only as final synthesiser.
 
-**Custody:** SUBMIT_UNCONFIRMED / RECOVERY_REQUIRED attempts are reconciled on the same attempt, never retried or replaced by another model; a lane handed to another supervisor (e.g. a Codex chat) stays with it until an explicit written release.
+**Custody:** SUBMIT_UNCONFIRMED / RECOVERY_REQUIRED attempts are reconciled on the same attempt, never retried or replaced by another model — **except text-only `review` jobs (operator 2026-12-04):** a review that ends SUBMIT_UNCONFIRMED is abandoned (never resubmitted into the same page/thread; record its target id) and ONE fresh review of the same exact head is dispatched at once to the next other-family lane in the review order. A review writes no repo, order or runtime state, so a duplicate answer costs only a slot; never park the PR for the operator to read the kept page, day or night; a lane handed to another supervisor (e.g. a Codex chat) stays with it until an explicit written release.
 
 ## 2. Slots
 
@@ -80,7 +80,7 @@ Effort defaults: Astra `pro` for R2/R3 plans and R3 reviews (escalation reason r
 ## 3. Limits: report, switch, never stall
 
 - On any quota hit (HTTP 429, "usage limit", RESOURCE_EXHAUSTED; a
-  SUBMIT_UNCONFIRMED is NOT a quota hit: report it, reconcile the ORIGINAL attempt first, and start no replacement or overlapping re-scoped job until that attempt is resolved) tell the operator at once: source, time, reset time if
+  SUBMIT_UNCONFIRMED is NOT a quota hit: report it, reconcile the ORIGINAL attempt first, and start no replacement or overlapping re-scoped job until that attempt is resolved; text-only `review` jobs are the exception in §1 Custody: abandon and re-dispatch to the next lane at once) tell the operator at once: source, time, reset time if
   known, and where the work was rerouted. `agy`: ask the operator to switch to
   another of the 5 accounts. z.ai GLM: report the window reset time (the 429 message prints it in UTC; e.g. 18:53 UTC = 12:53 MDT); error [1310] is the WEEKLY cap (reset date in the message) - tell the operator, who may hold resets. agy task specs: distinct read-only `spec_*.md` names and the instruction "never write to the task file" (a spec was overwritten by a lane once). Codex:
   report the reset time. Never queue work to wait for a reset while another
@@ -123,6 +123,7 @@ Effort defaults: Astra `pro` for R2/R3 plans and R3 reviews (escalation reason r
 
 ## 6. Changelog
 
+- v2.3 (2026-12-04, operator: "Od nowa, dlaczego marnujesz czas czekając na mnie gdy śpię"): a `review` that ends SUBMIT_UNCONFIRMED is no longer held for the operator; it is abandoned and one fresh review of the same head goes to the next other-family review lane at once. Impl/plan/diagnose custody is unchanged. Trigger: Tsignal #3121, #3124 and #3125 sat a whole night on kept Gemini pages nobody could read.
 - v2.2 (2026-11-23, operator): z.ai GLM CLI lanes (`glm_zai`, `glm_zai_review`, dispatch `glm`) switched from GLM 5.3 to **GLM 5.4** (`glm-5.4[1m]`, listed by z.ai `/v1/models` 2026-11-23). Fast/haiku pin stays `glm-5.3-flash[1m]` (no 5.4 Flash). Perplexity's "GLM 5.3 Thinking" picker entry and OpenCode `glm-5.3-flash-free` are separate sources and unchanged.
 - v2.1 (2026-11-16, operator): `coderpxA` may author plans **only** via Carbon on AGY (`agy_orchestrator_carbon_plan` / `agy_carbon_plan`, `--caller coderpxA`), with non-Gemini `grill`/`review` (`--author-family gemini`); consultation uses `agy_opus55_consult` (Claude Opus 5.5 / Fable) or read-only `codex_astra_high` (`-s read-only`) via `diagnose`/`grill`; AGY defaults to `Gemini 4 Hydrogen` (`gemini-4-hydrogen-high`) ahead of Flash/GLM/Cursor, with `Orchestrator (Carbon)` (`gemini-pro-orchestrator`) for orchestration and `Argon` (`agy_argon_high`/`agy_argon_consult`)/`Flash` on demand; Gemini CDP runs on Pro accounts only (`dszuber` Ultra account remains strictly excluded due to ban risk) and provides `argon_cdp` and non-plan `hydrogen_cdp` (no `carbon_cdp`; `WatchF` fails closed with `model_not_entitled` on upsell items); read-only `agy` examples use `--mode plan --sandbox`; AGY Sonnet (~5-minute quota limit) is avoided in favor of `perplexity_sonnet` (`Claude Sonnet 5.5`).
 - v2.0 (2026-10-19, operator): quota facts - Codex off entirely (Luna exception suspended) until 10-24 14:41; ChatGPT Work shares the Codex pool, Chat is separate; GLM out until 10-25; Cursor monthly spent; writers DeepSeek free / Sonnet / Haiku subagents; reviews Argon / Perplexity; sub-sessions on Sonnet/Haiku.
