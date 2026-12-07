@@ -2,8 +2,8 @@
 
 ## Ecosystem
 
-- Work primarily under `D:/APPS/<repo>`. Tsignal executes; WatchF is advisory/discovery; TsignalLAB researches; Obsidian Flow is memory.
-- Trading data flows one way (Tsignal -> TsignalLAB -> Obsidian Flow). Reverse insight travels ONLY through the validated async seam (candidate store + validation gate + shadow + signed operator GO); nothing outside the live brain writes live decision/order state. Full contract -> `agent-rules/refs/data-flow-seam.md`. This is a DATA-FLOW boundary, not a restriction on which files an agent may edit.
+- Work primarily under `D:/APPS/<repo>`. Tsignal executes; WatchF is advisory/discovery; TsignalLAB researches. Obsidian Flow is being retired (operator 2026-12-07): build nothing new on it; LAB control and the operator GUI move to WatchF; the successor for its memory role is undecided.
+- Trading data flows one way (Tsignal -> TsignalLAB -> downstream consumer; Obsidian Flow held that hop until its 2026-12-07 retirement and its successor is undecided). Reverse insight travels ONLY through the validated async seam (candidate store + validation gate + shadow + signed operator GO); nothing outside the live brain writes live decision/order state. Full contract -> `agent-rules/refs/data-flow-seam.md`. This is a DATA-FLOW boundary, not a restriction on which files an agent may edit.
 - Read `D:/APPS/_shared/PORTS.md` before changing or starting local servers.
 
 ## Repo Truth
