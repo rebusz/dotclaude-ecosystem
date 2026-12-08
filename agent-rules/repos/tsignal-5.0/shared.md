@@ -29,6 +29,14 @@ write live decision or order state.
   practice submits are free.
 - Emergency-off and flatten must behave identically on both surfaces and default
   ON.
+- **AIE (AI Engine) exception (operator decision 2026-12-07):** a local,
+  deterministic trained ML model artifact loaded inside Tsignal's own live brain
+  as the `AIE` decision engine (no cloud calls or blocking I/O on tick callbacks,
+  full paper/live parity, shared execution/risk/emergency-off path) is permitted
+  for paper and live execution. Practical `AIE` testing on paper/practice
+  accounts is free immediately (shadow mode may run in parallel without blocking
+  paper); real-money and Topstep Combine enablement/arming still requires
+  explicit just-in-time operator GO.
 - R3 discipline still applies to every execution change: plan, blast radius,
   rollback, targeted tests that drive the real path including its failure branch.
 

@@ -21,6 +21,7 @@
 - **The TRIGGER is gated**: order submit/modify/cancel, arming automation, or flipping enablement flags on REAL-MONEY or TOPSTEP COMBINE accounts requires explicit just-in-time operator GO. Paper/practice submits are free.
 - Emergency-off and flatten paths must behave identically on both surfaces and default ON.
 - External signals stay advisory unless the operator explicitly changes that boundary.
+- **AIE (AI Engine) exception (operator decision 2026-12-07):** a local, deterministic trained ML model artifact loaded inside Tsignal's own live brain as the `AIE` decision engine (zero cloud/network calls or blocking I/O on tick callbacks, full paper/live parity, shared execution/risk/emergency-off path) is permitted for paper and live execution. Paper/practice accounts are open for practical `AIE` testing immediately (shadow mode may run in parallel without blocking paper); arming or enabling `AIE` on real-money or Topstep Combine accounts still requires explicit just-in-time operator GO.
 
 ## Execution Defaults
 
