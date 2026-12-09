@@ -45,7 +45,7 @@ powodu eskalacji: konkretnego nierozwiązanego problemu i oczekiwanego rezultatu
 Timeout, awaria transportu i niepewny submit nie uzasadniają eskalacji ani resend.
 Sprawdź rzeczywisty model i effort; niższy effort zgodny ze zleceniem jest poprawny.
 Nie utożsamiaj etykiety Pro z identyfikatorem Astry bez odczytu providera.
-Zachowaj Antigravity Gemini 3.8 Flash z istniejącym fallback Gemini CDP oraz pięć
+Zachowaj Antigravity Gemini 4 Hydrogen High z fallback Gemini CDP Gemini 4 Neon oraz pięć
 obecnych modeli Perplexity: GLM 5.3, Kimi 3, Grok 4.6, Sonnet 5, GPT Terra.
 Zweryfikuj wartości w aktualnym źródle rosteru; ten zapis dokumentuje
 zamierzone zachowanie z 2026-09-07, nie uprawnia do samodzielnej zmiany modeli.
