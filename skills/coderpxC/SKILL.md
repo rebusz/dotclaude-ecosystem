@@ -70,7 +70,7 @@ operator at once and rerouted. Reach for:
 
 - **High-limit CDP lanes — text, to the max:** `gpt` (ChatGPT, GPT-6 Astra at
   Pro/max first) for plans, architecture, hard R3 review; `gemini` (Gemini 4
-  Argon) for important reviews, grills and top-weight decisions; `ppl`
+  Neon) for important reviews, grills and top-weight decisions; `ppl`
   (Perplexity: GLM 5.3 Thinking, Kimi K3 Thinking, Grok 4.7, Nemotron 3 Ultra)
   for grills, reviews, research, ordinary implementation packets.
 - **Local CLIs with repo access — writing code, tests, fixes in worktrees:**
@@ -80,7 +80,7 @@ operator at once and rerouted. Reach for:
   Codex (`gpt-6-luna`) is the LAST local worker.
 - **Claude / Codex high effort** — supervision, coordination, critical
   decisions, plans, synthesis. Top-weight decisions: Astra + Fable/Opus +
-  Argon in parallel at the highest effort, then synthesize.
+  Neon in parallel at the highest effort, then synthesize.
 - `qwen` only under `--night`; `local` hands a slice to coderpxA/coderpxG
   through `dispatch.py plan`.
 

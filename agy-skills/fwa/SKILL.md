@@ -29,7 +29,7 @@ plan first: `coderpxA` may author it using **Carbon on AGY**
 (`agy_orchestrator_carbon_plan` / `agy_carbon_plan`, `--caller coderpxA`),
 optionally consulting `agy_opus55_consult` or read-only `codex_astra_high` on
 `diagnose`/`grill`, or route it to the `gpt`/`ppl` lane (`coderpxC`). Never
-invent scope inline on a Hydrogen or Flash worker; an unverified or failed
+invent scope inline on a Hydrogen or Neon worker; an unverified or failed
 external result is `NO_PLAN`, not permission for a non-Carbon worker to improvise
 one.
 

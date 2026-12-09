@@ -1,7 +1,7 @@
 ﻿---
 name: antigravity
 version: 2.0.0
-description: Google Antigravity CLI (agy) integration for Claude Code — local executor with Gemini 3.7 Flash, pinned flags harness, containment refusal, and multi-model outbound dispatch.
+description: Google Antigravity CLI (agy) integration for Claude Code — local executor with Gemini 4 Hydrogen (gemini-4-neon-high for harder work), pinned flags harness, containment refusal, and multi-model outbound dispatch.
 triggers:
   - /antigravity
   - /agy
@@ -20,13 +20,13 @@ allowed-tools:
 
 # Antigravity CLI (`agy`) Skill for Claude Code
 
-This skill defines the integration contract, execution harness, and multi-model dispatch rules for the Google Antigravity CLI (`agy`, Gemini 3.7 Flash).
+This skill defines the integration contract, execution harness, and multi-model dispatch rules for the Google Antigravity CLI (`agy`, Gemini 4 Hydrogen).
 
 ---
 
 ## 1. Authority & Ecosystem Role
 
-1. **`agy` (Gemini 3.7 Flash) is the local executor with full file-edit authority.** There is no edit ban on `agy` or any executor lane.
+1. **`agy` (Gemini 4 Hydrogen, default `gemini-4-hydrogen-high`; `gemini-4-neon-high` for harder slices) is the local executor with full file-edit authority.** There is no edit ban on `agy` or any executor lane.
 2. **`agy` executes plans, never designs them.** Plans arrive from Claude Opus/Fable after `/fwf` or `/fwp` audit.
 3. **Escalation leaves Antigravity.** `gemini-3.1-pro-*` and `claude-opus-4-6-thinking` are rejected as escalation tiers. Hard work is designated outward via `dispatch.py` to ChatGPT CDP (`chrome_gpt`, Sol extra high) or CoderPX (`chrome_ppl`, Kimi K3 / Sonnet 5 / Terra / Grok 4.6).
 4. **Review never runs on Claude quota.** R2/R3 plans route review to ChatGPT CDP hostile review (with CoderPX fallback); the hardest slices get an independent CoderPX review as well.
@@ -39,7 +39,7 @@ All local file modifications through `agy` MUST pass the exact pinned flags and 
 
 ```powershell
 agy -p "<packet>" --mode accept-edits --dangerously-skip-permissions `
-    --add-dir "<ABSOLUTE worktree path>" --model gemini-3.7-flash-high --effort high
+    --add-dir "<ABSOLUTE worktree path>" --model gemini-4-hydrogen-high --effort high
 ```
 
 ### Containment Refusal Gate (Mandatory)
