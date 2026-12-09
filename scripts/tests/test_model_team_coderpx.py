@@ -326,9 +326,7 @@ def test_coderpxa_docs_reference_valid_lanes_and_sonnet_policy() -> None:
         "agy_orchestrator_carbon_plan",
         "agy_carbon_high",
         "agy_carbon_plan",
-        "agy_argon_high",
-        "agy_argon_consult",
-        "agy_flash_high",
+        "agy_neon_high",
         "argon_cdp",
         "hydrogen_cdp",
         "agy_opus55_consult",
@@ -346,7 +344,7 @@ def test_coderpxa_docs_reference_valid_lanes_and_sonnet_policy() -> None:
         if candidate.exists():
             data = json.loads(candidate.read_text(encoding="utf-8"))
             by_id = {row["id"]: row for row in data.get("lane_registry", {}).get("lanes", [])}
-            if "agy_argon_consult" in by_id:
+            if "agy_neon_high" in by_id:
                 assert "carbon_cdp" not in by_id
                 for selector in (
                     "agy_hydrogen_high",
@@ -354,9 +352,7 @@ def test_coderpxa_docs_reference_valid_lanes_and_sonnet_policy() -> None:
                     "agy_orchestrator_carbon_plan",
                     "agy_carbon_high",
                     "agy_carbon_plan",
-                    "agy_argon_high",
-                    "agy_argon_consult",
-                    "agy_flash_high",
+                    "agy_neon_high",
                     "argon_cdp",
                     "hydrogen_cdp",
                     "agy_opus55_consult",
@@ -364,7 +360,7 @@ def test_coderpxa_docs_reference_valid_lanes_and_sonnet_policy() -> None:
                     "perplexity_sonnet",
                 ):
                     assert selector in by_id, f"Registry {candidate} missing {selector}"
-                for non_plan in ("agy_argon_consult", "hydrogen_cdp", "agy_opus55_consult", "codex_astra_high"):
+                for non_plan in ("agy_neon_high", "hydrogen_cdp", "agy_opus55_consult", "codex_astra_high"):
                     assert "plan" not in by_id[non_plan]["roles"]
                 break
 

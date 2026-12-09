@@ -28,8 +28,8 @@ cp -R agy-skills/coderpx  ~/.gemini/config/skills/coderpx
 Discovery and content loading are separate things — check both:
 
 ```bash
-agy -p "List every skill you can invoke as a slash command." --model gemini-3.7-flash --effort low
-agy -p "/coderpx State the plan-routing rule only; do not submit external work." --model gemini-3.7-flash --effort low
+agy -p "List every skill you can invoke as a slash command." --model gemini-4-hydrogen-high --effort low
+agy -p "/coderpx State the plan-routing rule only; do not submit external work." --model gemini-4-hydrogen-high --effort low
 ```
 
 The second must answer that agy never writes plans: primary is ChatGPT CDP Sol
