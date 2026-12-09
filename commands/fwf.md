@@ -52,8 +52,9 @@ The runner always launches the same fixed non-OpenRouter panel:
   entry out (`aria-disabled`). So this reads: the `Pro` entry first, and when
   it is disabled, `GPT-5.6 Sol` at Extra High. Never claim a model or an effort
   that was not read back from the UI.
-- Antigravity CLI: `gemini-3.7-flash-high` in read-only plan+sandbox mode; failure falls
-  back inside the same logical lane to Gemini CDP pinned to Gemini 3.7 Flash.
+- Antigravity CLI: `gemini-4-hydrogen-high` in read-only plan+sandbox mode; failure falls
+  back inside the same logical lane to Gemini CDP pinned to Gemini 4 Neon. WatchF
+  `scripts/auditg.py` does not accept Neon yet, so that CDP fallback fails closed until it does.
 - Perplexity CDP: GLM 5.3, Kimi 3, Grok 4.6, Sonnet 5, GPT Terra.
 
 Claude CLI, Codex CLI, standalone GLM CLI, and nested CLI tournament synthesis

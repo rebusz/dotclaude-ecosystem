@@ -27,7 +27,7 @@ ROLE_CONFIG = {
 
 CURSOR_DISABLED_UNTIL = "2026-09-08"
 DEFAULT_ANTIGRAVITY_MODEL = os.environ.get(
-    "MODEL_TEAM_ANTIGRAVITY_MODEL", "gemini-3.7-flash-high"
+    "MODEL_TEAM_ANTIGRAVITY_MODEL", "gemini-4-hydrogen-high"
 )
 DEFAULT_OX_MODEL = os.environ.get(
     "MODEL_TEAM_OX_MODEL", "opencode/x-preview-f-free"
@@ -701,12 +701,18 @@ def _validate_antigravity_output(text: str) -> None:
         if isinstance(value, dict):
             events.append(value)
     rendered = json.dumps(events, ensure_ascii=False).lower()
+    display_name = DEFAULT_ANTIGRAVITY_MODEL
+    for suffix in ("-high", "-medium", "-low"):
+        if display_name.endswith(suffix):
+            display_name = display_name[: -len(suffix)]
+            break
+    display_name = display_name.replace("-", " ").lower()
     if (
         DEFAULT_ANTIGRAVITY_MODEL.lower() not in rendered
-        and "gemini 3.7 flash" not in rendered
+        and display_name not in rendered
     ):
         raise DispatchError(
-            "Antigravity output did not prove Gemini 3.7 Flash identity"
+            f"Antigravity output did not prove {DEFAULT_ANTIGRAVITY_MODEL} identity"
         )
     result_event = next(
         (event for event in reversed(events) if event.get("event") == "result"),

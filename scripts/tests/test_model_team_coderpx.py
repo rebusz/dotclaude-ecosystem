@@ -22,6 +22,38 @@ model_team = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(model_team)
 
 
+def _antigravity_success(identity: str) -> str:
+    return json.dumps(
+        {
+            "event": "result",
+            "model": identity,
+            "result": {"status": "SUCCESS"},
+        }
+    )
+
+
+def test_antigravity_default_model_is_hydrogen() -> None:
+    assert model_team.DEFAULT_ANTIGRAVITY_MODEL == "gemini-4-hydrogen-high"
+
+
+@pytest.mark.parametrize("identity", ["gemini-4-hydrogen-high", "Gemini 4 Hydrogen"])
+def test_antigravity_accepts_configured_model_identity(identity: str) -> None:
+    model_team._validate_antigravity_output(_antigravity_success(identity))
+
+
+def test_antigravity_accepts_neon_display_name_when_configured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(model_team, "DEFAULT_ANTIGRAVITY_MODEL", "gemini-4-neon-high")
+    model_team._validate_antigravity_output(_antigravity_success("Gemini 4 Neon"))
+
+
+@pytest.mark.parametrize("identity", ["Gemini 3.7 Flash", "Gemini 4 Neon"])
+def test_antigravity_rejects_other_model_identity(identity: str) -> None:
+    with pytest.raises(model_team.DispatchError, match="gemini-4-hydrogen-high"):
+        model_team._validate_antigravity_output(_antigravity_success(identity))
+
+
 def _packet(path: Path) -> Path:
     path.write_text(
         "=== CODERPX PACKET ===\n"
@@ -363,5 +395,3 @@ def test_coderpxa_docs_reference_valid_lanes_and_sonnet_policy() -> None:
                 for non_plan in ("agy_neon_high", "hydrogen_cdp", "agy_opus55_consult", "codex_astra_high"):
                     assert "plan" not in by_id[non_plan]["roles"]
                 break
-
-

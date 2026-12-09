@@ -66,7 +66,7 @@ skills and global rules must reference it instead of restating their own routing
 complement basket. R1/R2/R3 and both clients use one fixed panel: ChatGPT CDP
 (GPT-5.6 Sol with task-selected effort, xhigh if unclassified; Pro only with a
 recorded escalation reason), Antigravity
-`gemini-3.8-flash-high` (Gemini CDP `gemini-3.8-flash` fallback), and Perplexity GLM 5.3/Kimi 3/Grok 4.6/Sonnet 5/GPT
+`gemini-4-hydrogen-high` (Gemini CDP `gemini-4-neon` fallback), and Perplexity GLM 5.3/Kimi 3/Grok 4.6/Sonnet 5/GPT
 Terra. Claude CLI, Codex CLI, standalone GLM CLI, and nested CLI tournament
 synthesis are excluded. The selected command owns the entire
 lifecycle through exact-head `review`, in-scope fixes, PR-ready, CI, merge, and
