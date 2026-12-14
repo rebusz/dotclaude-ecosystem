@@ -49,13 +49,43 @@ limits, routing, independence and fallback.
 - Round 2, only if needed, checks the resulting head, fixes and affected paths.
   Then the supervisor decides. Land only with all required evidence and gates.
   Otherwise simplify within scope, isolate the unsafe change or hold it and
-  advance other work. No third review, self-approval or waiver. If a further
-  edit invalidates required independent exact-head evidence, hold that change
-  and report the conflict. A new SHA, reviewer or split cannot reset the budget.
+  advance other work. No third advisory review, self-approval or waiver.
+  A new SHA, reviewer or split cannot reset the budget.
+
+### R3 final safety verification
+
+- For R3 only, after both advisory rounds (including inherited changes already
+  at or over the cap), reuse valid independent clearance on the final SHA.
+  If missing, consolidate fixes, run affected tests and freeze the candidate.
+  Allow one separate independent safety verification per logical change.
+  R0–R2 retain existing gates. Never replace a pending or uncertain attempt.
+- Give a verified reviewer from a different family than all producers the
+  exact base and head, complete diff for context, previous dispositions, delta
+  since last review and test artifacts. Preserve required panel composition
+  within this single check. Check accepted fixes, reachable safety
+  regressions and affected invariants only, including failure and recovery,
+  paper/live parity and order protection where relevant. No redesign, style
+  requests, new backlog or general review. No unreviewed scope additions.
+- Record reviewer identity, model, effort, head, evidence and PASS or HOLD.
+  PASS must explicitly attest independent safety clearance of that exact head.
+  Missing proof, unresolved credible safety defects or unrelated changes mean
+  HOLD with concrete evidence. Apply existing transport rules. No self-clear.
+  A verdict consumes this check. Later edits invalidate clearance without
+  resetting it. On HOLD or invalidation isolate the affected change, report
+  the reason and continue other work. Supervisor decides landing subject to
+  independent clearance, CI, PR, ownership, deployment and live gates.
 
 ### One routing lookup for every CoderPX variant
 
-For each new assignment read `D:/APPS/_shared/dispatch/lanes.json` for current
+For native work the supervisor may use its own platform’s built-in child
+sessions directly without dispatch, external probes or CLI wrappers. Select
+a supported model and reasoning effort from the current platform catalog by
+task complexity and operator preference. Assign a bounded brief, own the
+session lifecycle and collect actual evidence. Keep permissions, source
+limits, independence and attempt custody. External coordinator restrictions
+apply only to that role. A CLI or CDP adapter is never a native child session.
+
+For each external assignment read `D:/APPS/_shared/dispatch/lanes.json` for current
 selectors, role order, adapters and manual-only restrictions. Use
 `python D:/APPS/_shared/dispatch/dispatch.py lane` under the session contract.
 For the optional fixed panel only, read `policy.fixed_review_slots` and
