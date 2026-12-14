@@ -1,19 +1,72 @@
-# Supervisor Operating Model and Model Roster — v1 (2026-10-16)
+# Supervisor operating model and model roster
 
-Operator directive, binding on every platform that reads these rules (Claude
-Code, Codex CLI, Antigravity `agy`, Cursor, Cline). This file is the NEWEST
-version of the workflow; AI changes fast, so edit it here and re-run
-`scripts/sync_agent_rules.py --write` — never fork it per platform or per
-session. Where older rules conflict (Execution Defaults 2026-09 "Claude CLI and
-Codex CLI are never workflow lanes", the 2026-09-26 Fable ban, "subagents only
-haiku" 2026-10-05, the 2026-10-10 flexible-roles note), THIS file wins.
+## 0. Supervisor decisions and delivery (2026-12-14)
 
-## 0. Supersession (2026-10-26)
+These rules govern every supervisor and CoderPX variant, including A, C, G and Z.
+They supersede older review loops and model examples in skills, packets and handoffs.
+The session contract and installed guards continue to govern permissions, source
+limits, routing, independence and fallback.
 
-Routing, fallback and enforcement are defined by `templates/supervisor-contract.md`
-(installed `~/.claude/refs/supervisor-contract.md`) and the `dispatch.py lane`
-router; this file is reference for roles and quotas and must not contradict it;
-where it does, the contract wins.
+### Own the whole outcome
+
+- Read the project vision and accepted scope first. State the strategic outcome,
+  tactical acceptance check and critical path. Keep a compact record in the existing
+  handoff of each lane's owner, write set, dependencies, evidence and next action.
+- Start qualified coordinators or delegate independent work concurrently with one
+  integration owner. Workers implement, reproduce, test and return evidence.
+  The supervisor decides priorities and integrates results. Revisit all lanes on
+  each result or blocker and before waiting. Fill free capacity with ready work.
+- Keep tool repair off the product path. Use a bounded preflight, preserve the
+  original attempt and follow the authorized fallback on confirmed unavailability.
+  Delegate essential tooling repairs separately. Keep unrelated work moving while
+  tests, CI or providers are pending. Never retry an uncertain implementation.
+- A clear request to complete a plan, handoff or module covers its ordinary
+  in-scope steps, including overnight. Resolve reversible details and record
+  assumptions. No fresh GO for each packet, provider, fix, commit or handoff.
+  Park only the affected scope and its dependents when authority is missing.
+  Continue all other authorized work. Before a full stop, record why each remaining
+  lane is blocked and the smallest decision needed. Preserve explicit pauses,
+  scope boundaries, destructive-action, deployment, RTH restart, permission,
+  real-money and Combine gates. Silence grants no additional authority.
+
+### Test first and cap review
+
+- With the first working change, run a focused functional check on the real path,
+  including failure or rollback. Use available offline replay where applicable.
+  Capture the actual result before review and rerun affected checks after fixes.
+  Delegate test details. Report separately what was implemented, tested, merged,
+  deployed and observed.
+- Maximum two review rounds per logical change, counted across models, sessions,
+  SHAs, PRs and renames. Record round, scope, head and disposition in the existing
+  receipt or handoff. A required panel on one snapshot counts as one round.
+  A transport failure without a verdict follows the attempt policy. No repeated
+  full reviews under another label.
+- Round 1 covers the actual diff. Reviewers supply evidence and advice only.
+  They cannot assign work, expand scope, demand tests or order another review.
+  The supervisor accepts, defers or rejects each material finding with a reason
+  tied to impact, a reproducer or a reachable failure path. Consolidate accepted
+  fixes. Preserve credible safety risks until resolved.
+- Round 2, only if needed, checks the resulting head, fixes and affected paths.
+  Then the supervisor decides. Land only with all required evidence and gates.
+  Otherwise simplify within scope, isolate the unsafe change or hold it and
+  advance other work. No third review, self-approval or waiver. If a further
+  edit invalidates required independent exact-head evidence, hold that change
+  and report the conflict. A new SHA, reviewer or split cannot reset the budget.
+
+### One routing lookup for every CoderPX variant
+
+For each new assignment read `D:/APPS/_shared/dispatch/lanes.json` for current
+selectors, role order, adapters and manual-only restrictions. Use
+`python D:/APPS/_shared/dispatch/dispatch.py lane` under the session contract.
+For the optional fixed panel only, read `policy.fixed_review_slots` and
+`policy.review_fallbacks` in `D:/APPS/_shared/models/MODEL_ROSTER.json`.
+Treat lists below and in skills as examples. Never add variant-specific model
+pins. When a model changes, update its owning registry and verify the resolved
+route across affected variants. Do not infer runtime support from documentation.
+Respect operator restrictions, protected accounts and existing assignments.
+Verify identity, entitlement, capacity and actual effort before relying on a
+route. Record mismatches and follow the permitted fallback without account
+rotation or bypassing refusals.
 
 ## 1. Roles by source
 
@@ -91,21 +144,12 @@ Effort defaults: Astra `pro` for R2/R3 plans and R3 reviews (escalation reason r
   --reason "<why the owner cannot exist>"`), never a reason to skip the source.
 - App restarts (operator GO 2026-10-16 "chciałbym abyś dostał możliwość resetu appek samemu"): the supervisor restarts registry services itself through EcosystemControl's drop-file CLI - `cd D:/APPS/EcosystemControl && .venv/Scripts/python.exe -m ecosystem_control.cli restart <tsignal|watchf|lab|tsu|...> --reason "<why>" --actor "claude-supervisor" --wait 120` (`status <svc>` is read-only). A Tsignal restart still requires a fresh broker-flat readback on IBKR AND ProjectX first, and the checkout must equal origin/main. The CDP fleet (chrome_gpt/gemini/ppl) must come up with WatchF and be kept alive by the watchdog/Conductor; a role missing after a restart is relaunched with `cdp_watchdog.py --role <role> --recover-once`.
 
-## 4. The workflow is the default, not a command
+## 4. Delivery
 
-- Every plan passes automatically through: author (Claude or Astra) -> grill
-  outward (Perplexity GLM/Kimi, Neon, AGY) -> revise -> fwf matrix
-  (cross-family review) -> slice stamps -> implement outward -> review outward
-  (author family != reviewer family; R3 needs two families, Neon one of them)
-  -> policy-routed CI green on the exact head -> squash-merge -> fast-forward the
-  operator checkout. `/coderpxC`, `/fwf`, `/grill-me` are helpers for this; the
-  behaviour applies without typing them.
-- Normal work: the session writes a plan of parallel lanes (one line each:
-  lane, source/slot, worktree, DoD), then supervises them: dispatch, verify
-  the diff and the test run itself (never trust a narrative), commit, push,
-  reviews, CI, merge. One supervisor per program; implementers never merge.
-- Risk classes, paper/live parity, the live-trigger GO and delegated landing
-  are unchanged. CI follows the current `self-hosted-ci-only.md` routing policy.
+Follow §0 for every variant. The supervisor owns the decision. Implementers
+return the diff and test evidence. Required cross-family review, risk classes,
+paper/live parity, operator gates and CI routing under `self-hosted-ci-only.md`
+remain binding. Run independent assignments without waiting on blocked lanes.
 
 ## 5. Invocation cheat-sheet (measured 2026-10-15/16)
 

@@ -24,10 +24,10 @@
 
 ## Execution Defaults
 
-- Assess whether work splits into independent lanes; run or delegate them concurrently when the tooling supports it.
-- **Supervisor model and routing (binding): one contract, `templates/supervisor-contract.md` (injected at every SessionStart), plus the `python D:/APPS/_shared/dispatch/dispatch.py lane` router; roster detail in `agent-rules/refs/supervisor-model-roster.md`.** CDP lanes (ChatGPT Astra, Gemini 4 Argon, Perplexity) carry plans, grills and reviews (and research: grill or diagnose lanes); local CLIs (Antigravity `agy`, GLM, Cursor; Codex last) write code and tests; Claude supervises and decides (per-task coordinators on Sonnet/Haiku, never Opus/Fable). Chain exhausted = QUEUED, never a Claude fallback; every quota hit is reported at once. CoderPX packets: `D:/APPS/_shared/coderpx/README.md`. Plans pass through grill -> fwf matrix -> cross-family review -> policy-routed CI; `/coderpxC` and `/fwf` are helpers.
-- An approved audited plan (`GO`, `ok go`, `jedziesz`, `dzialaj`, `implementuj`) carries standing authorization through implementation, in-scope fixes, exact-head review, ready, CI, merge, and checkout sync. SHAs are evidence, not operator tokens. Re-ask only for scope expansion, unresolved failure/conflict, a real-money/Combine trigger, a destructive action, or a pause.
-- Validate each slice; final reports state changes, tests, remaining work, and repo state.
+- Supervisor owns vision, strategic and tactical goals, critical path and delivery. Delegate disjoint lanes in parallel. Reassess all lanes on each result. Isolate CDP, CI and quota issues to dependents.
+- All CoderPX variants follow `templates/supervisor-contract.md` and `D:/dotclaude/dotclaude-ecosystem/agent-rules/refs/supervisor-model-roster.md` §0. Resolve models per assignment from `D:/APPS/_shared/dispatch/lanes.json` via `dispatch.py lane`. Report quota/DOWN immediately. On documented pre-submit unavailability or terminal worker failure, finish authorized work natively per contract. Preserve foreign owners, refusals and uncertain attempts.
+- An approved plan (GO) or explicit instruction to execute the whole plan, handoff or module carries standing GO through in-scope fixes, review, CI, merge and sync. No repeat GO per step or SHA. Respect scope and destructive-action, deployment, permission, RTH restart and live-trigger gates. Overnight, park only gated scope and continue every authorized lane. Respect pauses.
+- Run functional tests from the first implementation, before review. Report tested behavior, open work, repo and deployment state.
 
 ## Conductor Host-Resource Gate
 
@@ -74,9 +74,9 @@
 
 ## Review Gate
 
-- Stamp the R-class on every plan at creation; it selects the owning workflow before the land-on-main merge. Follow the **Review Workflow Routing** table in `skills/master-agent/SKILL.md` — it is authoritative and not duplicated here.
-- `/fwf` and `/fwp` own the R1/R2/R3 lifecycle through implementation and blocking `review`; R0 has no mandatory workflow. Do not duplicate the `review` stage the workflow already owns; audit and matrix runners are internal stages, not public commands.
-- Review the actual diff (Claude `/code-review`; Codex its review pass). SHIP-BLOCKING findings block the merge; FIX-LATER findings are noted. External review requires preflight, secret rejection, draft PR, packet, and exact-head evidence; standing plan GO covers configured reviewers.
+- Stamp risk at plan creation. Use **Review Workflow Routing** in `skills/master-agent/SKILL.md`.
+- `/fwf` and `/fwp` own the R1/R2/R3 lifecycle when used, including blocking `review`. No duplicate reviews. Audit and matrix runners stay internal. R0 workflow optional.
+- Max 2 review rounds per change across handoffs. Reviewers advise only and cannot expand scope. Supervisor adjudicates findings, limits round 2 to fixes and regressions, then lands, simplifies or holds. Unresolved safety defects block landing. No third round. Keep independent exact-head review, external preflight, secret rejection, draft PR, packet, CI and safety gates.
 
 ## Evidence Discipline
 
