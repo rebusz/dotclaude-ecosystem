@@ -25,7 +25,7 @@
 ## Execution Defaults
 
 - Supervisor owns vision, strategic and tactical goals, critical path and delivery. Delegate disjoint lanes in parallel. Reassess all lanes on each result. Isolate CDP, CI and quota issues to dependents.
-- All CoderPX variants follow `templates/supervisor-contract.md` and `D:/dotclaude/dotclaude-ecosystem/agent-rules/refs/supervisor-model-roster.md` §0. Resolve models per assignment from `D:/APPS/_shared/dispatch/lanes.json` via `dispatch.py lane`. Report quota/DOWN immediately. On documented pre-submit unavailability or terminal worker failure, finish authorized work natively per contract. Preserve foreign owners, refusals and uncertain attempts.
+- All CoderPX variants follow the supervisor contract and D:/dotclaude/dotclaude-ecosystem/agent-rules/refs/supervisor-model-roster.md §0. Manage native child sessions directly with explicit model and effort, without dispatch. External routes use lanes.json and dispatch.py lane. Report quota/DOWN immediately. Apply documented fallback and custody rules.
 - An approved plan (GO) or explicit instruction to execute the whole plan, handoff or module carries standing GO through in-scope fixes, review, CI, merge and sync. No repeat GO per step or SHA. Respect scope and destructive-action, deployment, permission, RTH restart and live-trigger gates. Overnight, park only gated scope and continue every authorized lane. Respect pauses.
 - Run functional tests from the first implementation, before review. Report tested behavior, open work, repo and deployment state.
 
@@ -76,7 +76,7 @@
 
 - Stamp risk at plan creation. Use **Review Workflow Routing** in `skills/master-agent/SKILL.md`.
 - `/fwf` and `/fwp` own the R1/R2/R3 lifecycle when used, including blocking `review`. No duplicate reviews. Audit and matrix runners stay internal. R0 workflow optional.
-- Max 2 review rounds per change across handoffs. Reviewers advise only and cannot expand scope. Supervisor adjudicates findings, limits round 2 to fixes and regressions, then lands, simplifies or holds. Unresolved safety defects block landing. No third round. Keep independent exact-head review, external preflight, secret rejection, draft PR, packet, CI and safety gates.
+- Max 2 advisory rounds per change across handoffs. Supervisor decides scope and findings. Round 2 checks fixes and regressions only. R3 missing final clearance after cap gets one independent exact-head safety check per roster §0. No third advisory round or self-clear. Keep safety, packet, independent exact-head, external preflight, secret rejection, draft PR and CI gates.
 
 ## Evidence Discipline
 
