@@ -43,11 +43,16 @@ bypass permissions or guards.
   Capture the actual result before review and rerun affected checks after fixes.
   Delegate test details. Report separately what was implemented, tested, merged,
   deployed and observed.
-- Maximum two review rounds per logical change, counted across models, sessions,
-  SHAs, PRs and renames. Record round, scope, head and disposition in the existing
-  receipt or handoff. A required panel on one snapshot counts as one round.
-  A transport failure without a verdict follows the attempt policy. No repeated
-  full reviews under another label.
+- Maximum two completed advisory review rounds per logical change, counted
+  across models, sessions, SHAs, PRs and renames. A required panel on one snapshot
+  counts as one round when it yields a valid verdict. Record the round, scope,
+  head and disposition in the existing receipt or handoff.
+- A valid verdict comes from a qualified independent reviewer, covers the
+  requested scope and is bound to the reviewed SHA. Both approval and a valid
+  HOLD count. An attempt without a valid verdict does not consume a round.
+  Preserve its receipt and any actionable findings. The separate attempt custody
+  rules in §1 still govern retries and replacements. No repeated full reviews
+  under another label.
 - Round 1 covers the actual diff. Reviewers supply evidence and advice only.
   They cannot assign work, expand scope, demand tests or order another review.
   The supervisor accepts, defers or rejects each material finding with a reason
