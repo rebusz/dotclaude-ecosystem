@@ -1112,6 +1112,20 @@ def test_existing_nondefault_cdp_pool_capacity_is_preserved(
     assert store.get_resource_pool(resource_key).capacity == capacity
 
 
+@pytest.mark.parametrize(("old_capacity", "new_capacity"), [(2, 2), (3, 5), (4, 4), (6, 6)])
+def test_only_legacy_agy_capacity_is_upgraded_without_enabling_pool(
+    tmp_path: pathlib.Path, old_capacity: int, new_capacity: int,
+):
+    store = ConductorStore(root_dir=tmp_path)
+    resource_key = "provider:antigravity"
+    store.save_resource_pool(HostResourcePool(resource_key=resource_key, capacity=old_capacity, enabled=False))
+    HostResourceManager(store, resource_key=resource_key)
+    HostResourceManager(ConductorStore(root_dir=tmp_path), resource_key=resource_key)
+    pool = store.get_resource_pool(resource_key)
+    assert pool.capacity == new_capacity
+    assert pool.enabled is False
+
+
 def test_promoted_queued_cdp_request_max_hold_starts_at_promotion(tmp_path: pathlib.Path):
     with _retained_cdp_owner() as (owner, live_start):
         store = ConductorStore(root_dir=tmp_path)
@@ -1190,21 +1204,6 @@ def test_other_provider_sources_keep_capacity_three(tmp_path: pathlib.Path):
 
 def test_source_full_uses_per_source_capacity_with_real_store(tmp_path: pathlib.Path):
     store = ConductorStore(root_dir=tmp_path)
-    antigravity = HostResourceManager(store, resource_key="provider:antigravity")
-    for index in range(2):
-        antigravity.request(
-            purpose="provider_antigravity", attempt_id=f"antigravity-{index}",
-            agent_instance=f"antigravity-{index}",
-        )
-    with store._connection() as conn:
-        assert not HostResourceManager._source_full_locked(conn, "provider:antigravity")
-
-    antigravity.request(
-        purpose="provider_antigravity", attempt_id="antigravity-2", agent_instance="antigravity-2"
-    )
-    with store._connection() as conn:
-        assert HostResourceManager._source_full_locked(conn, "provider:antigravity")
-
     chatgpt = HostResourceManager(store, resource_key="cdp:chatgpt")
     for index in range(3):
         chatgpt.request(
