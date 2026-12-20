@@ -182,7 +182,10 @@ def _ready_payload(
         "role": request["role"],
         "recipient_id": recipient["id"],
         "provider": recipient["provider"],
+        "recipient_role": recipient["role"],
         "policy_revision": policy["policy_revision"],
+        "language": request["language"],
+        "local_file_state_digest": _sha256(_canonical_json(request["local_file_state"])),
     }
     if override_binding:
         binding.update(override_binding)
@@ -385,6 +388,11 @@ class TestGlobalContextAdapterUnit(unittest.TestCase):
             # HOLD, cross-worktree, tampered digests, unexpected SDK engine all fail closed.
             bad_cases = [
                 ("hold", _ready_payload(req, status="HOLD"), "forced_hold"),
+                (
+                    "wrong_local_state",
+                    _ready_payload(req, override_binding={"local_file_state_digest": "f" * 64}),
+                    "binding_mismatch:local_file_state_digest",
+                ),
                 (
                     "other_worktree",
                     _ready_payload(req, override_binding={"worktree_root_digest": "1" * 64}),

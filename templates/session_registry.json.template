@@ -2,6 +2,15 @@
   "schema_version": "session.registry.v1",
   "repositories": [
     {
+      "name": "_shared",
+      "root": "D:/APPS/_shared",
+      "plan_paths": [
+        "design/plans"
+      ],
+      "vision_paths": [],
+      "idea_paths": []
+    },
+    {
       "name": "dotclaude-ecosystem",
       "root": "D:/dotclaude/dotclaude-ecosystem",
       "plan_paths": [
@@ -110,7 +119,7 @@
     },
     {
       "name": "Vavo OS",
-      "root": "D:/APPS/Vavo OS",
+      "root": "D:/APPS/Vavo-OS",
       "plan_paths": [
         "design/plans"
       ],

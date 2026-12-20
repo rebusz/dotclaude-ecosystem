@@ -364,7 +364,10 @@ def _verify_response(
         "role": request["role"],
         "recipient_id": request["recipient"]["id"],
         "provider": request["recipient"]["provider"],
+        "recipient_role": request["recipient"]["role"],
         "policy_revision": request["policy"]["policy_revision"],
+        "language": request["language"],
+        "local_file_state_digest": _sha256_text(_canonical_json(request["local_file_state"])),
     }
     for key, expected_val in expected_binding.items():
         if binding.get(key) != expected_val:
