@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,6 +21,10 @@ from typing import Any
 from hook_stdio import read_stdin_text
 
 from _catalog_common import parse_yaml_block
+from global_context_adapter import (
+    DEFAULT_TIMEOUT_S as _COMPILER_TIMEOUT_S,
+    compile_startup_context,
+)
 from session_state import (
     RepositoryRegistration,
     append_hook_error,
@@ -541,6 +546,89 @@ def _output(context: str, *, title: str | None = None) -> dict[str, Any]:
     return {"hookSpecificOutput": specific, "suppressOutput": True}
 
 
+def _compiled_context(
+    *,
+    registration: RepositoryRegistration,
+    session_id: str,
+    source: str,
+    facts: GitFacts,
+    plan: dict[str, Any] | None,
+    state_dir: Path,
+    pending_verdict: dict[str, Any] | None,
+    compiled_text: str,
+    denied_count: int = 0,
+) -> str | None:
+    """Wrap verified compiler READY text with minimal non-repo lifecycle facts.
+
+    Never reads or appends legacy active plans, open ideas, or handoff files.
+    Returns ``None`` if the compiled packet itself exceeds the context cap.
+    """
+
+    if len(compiled_text) > FULL_CONTEXT_MAX_CHARS:
+        return None
+
+    core_line = (
+        f"Repo={registration.name}; branch={_clean_fact(facts.branch, 80)}; "
+        f"HEAD={facts.head[:12] or '?'}; dirty={len(facts.dirty_paths)}; "
+        f"origin/main divergence=+{facts.ahead}/-{facts.behind}."
+    )
+    if denied_count > 0:
+        core_line = core_line[:-1] + f"; denied={denied_count}."
+
+    optional_lines: list[str] = []
+    if source in {"startup", "clear"} or (
+        source == "resume"
+        and plan is not None
+        and not plan.get("goal")
+        and not plan.get("chain")
+        and not plan.get("persona")
+        and not plan.get("risk")
+    ):
+        optional_lines.append(
+            "Best-effort declaration: update "
+            f"{_scratch_path(session_id, state_dir)} with goal, chain, persona, and risk before "
+            "substantive work. Keep the recorded repo/start SHA/transcript binding."
+        )
+    elif plan is not None:
+        optional_lines.append(
+            "Existing scratch intent: "
+            + json.dumps(
+                {
+                    "goal": _clean_fact(plan.get("goal", ""), 200),
+                    "chain": plan.get("chain", [])[:6],
+                    "persona": _clean_fact(plan.get("persona", ""), 80),
+                    "risk": _clean_fact(plan.get("risk", ""), 10),
+                    "updated_at": _clean_fact(plan.get("updated_at", ""), 40),
+                },
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+        )
+
+    health = _ecosystem_health_line(state_dir)
+    if health:
+        optional_lines.append(health)
+    if pending_verdict:
+        optional_lines.append(
+            "Previous unconsumed verdict: "
+            f"{_clean_fact(pending_verdict.get('verdict', 'UNKNOWN'), 20)} "
+            f"({_clean_fact(pending_verdict.get('session_id', '?'), 80)})."
+        )
+
+    header_lines: list[str] = [core_line]
+    budget = FULL_CONTEXT_MAX_CHARS - len(compiled_text) - 1
+    if len(core_line) > budget:
+        return compiled_text
+
+    # Add optional non-repo lines in priority order without truncating compiled_text.
+    remaining = budget - len(core_line)
+    for line in optional_lines:
+        if len(line) + 1 <= remaining:
+            header_lines.append(line)
+            remaining -= len(line) + 1
+    return "\n".join(header_lines) + "\n" + compiled_text
+
+
 def handle_event(
     event: dict[str, Any],
     *,
@@ -549,9 +637,12 @@ def handle_event(
     now: datetime | None = None,
     run_maintenance: bool = True,
     owner_runtime: str = "claude",
+    compiler_root: Path | None = None,
 ) -> dict[str, Any]:
     """Handle one SessionStart payload and return advisory JSON output."""
 
+    started = time.monotonic()
+    deadline = started + GENEROUS_WALL_TIME_CEILING_S
     target_state = _state_dir(state_dir)
     current_time = now or datetime.now(UTC)
     try:
@@ -621,15 +712,66 @@ def handle_event(
                 now=current_time,
             )
             plan = read_session_plan(session_id, state_dir=target_state)
-        context = _full_context(
+        remaining_s = max(0.0, deadline - time.monotonic() - 0.15)
+        compiled = compile_startup_context(
             registration=registration,
             session_id=session_id,
             source=source,
-            facts=facts,
-            plan=plan,
-            state_dir=target_state,
-            pending_verdict=pending,
+            head_sha=facts.head,
+            branch=_clean_fact(facts.branch, 80),
+            dirty_count=len(facts.dirty_paths),
+            ahead=facts.ahead,
+            behind=facts.behind,
+            owner_runtime=owner_runtime,
+            compiler_root=compiler_root,
+            timeout_s=min(_COMPILER_TIMEOUT_S, remaining_s),
         )
+        context: str | None = None
+        if compiled.status == "READY" and compiled.safe_text:
+            context = _compiled_context(
+                registration=registration,
+                session_id=session_id,
+                source=source,
+                facts=facts,
+                plan=plan,
+                state_dir=target_state,
+                pending_verdict=pending,
+                compiled_text=compiled.safe_text,
+                denied_count=compiled.denied_count,
+            )
+            if context is None:
+                append_hook_error(
+                    "GLOBAL_CONTEXT_ADAPTER",
+                    "context_budget_exceeded",
+                    state_dir=target_state,
+                )
+        elif compiled.reason and (
+            compiled.explicit_compiler
+            or compiled.reason not in {"compiler_missing", "invalid_head_sha"}
+        ):
+            append_hook_error(
+                "GLOBAL_CONTEXT_ADAPTER",
+                compiled.reason,
+                state_dir=target_state,
+            )
+        if context is None and (
+            compiled.explicit_compiler
+            or compiled.reason not in {"compiler_missing", "invalid_head_sha", "unsupported_source"}
+        ):
+            context = (
+                f"Repo={registration.name}; HEAD={facts.head[:12] or '?'}; "
+                "global context unavailable for this session."
+            )
+        if context is None:
+            context = _full_context(
+                registration=registration,
+                session_id=session_id,
+                source=source,
+                facts=facts,
+                plan=plan,
+                state_dir=target_state,
+                pending_verdict=pending,
+            )
         title = None
         if source in {"startup", "resume"} and not event.get("session_title"):
             title = _title(cwd, facts.branch, current_time)
