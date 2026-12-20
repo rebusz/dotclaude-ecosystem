@@ -11,12 +11,13 @@ Tier 3 = roster lanes.
 External providers only, single door: `python D:/APPS/_shared/dispatch/dispatch.py lane <impl|review|grill|plan|diagnose> --brief FILE [--repo R --ref SHA --pr N --worktree PATH --author-family F --risk R0..R3 --verify-cmd CMD]`. Other lane subcommands: probe --all, status, drain, repair, authorize. Exit codes: 0 DONE, 3 QUEUED, 4 FAILED, 2 usage. Model launches remain subject to installed guards.
 
 External roles, fixed order:
-- impl = AGY gemini-4-hydrogen-high -> AGY gemini-4-neon-high -> GLM -> Cursor -> Kimi -> Codex terra (luna fallback; last)
+- impl = AGY Helium High (explicit manual selection) -> GLM -> Cursor -> Kimi -> Codex terra (luna fallback; last)
 - review = ChatGPT Chat GPT-6 Pro -> Neon CDP (lane id argon_cdp) -> Perplexity (Grok/Kimi K3/GLM) -> Kimi -> GLM -> Astra (R3 only)
 - grill = Perplexity (strongest other-family model) -> Neon CDP (lane id argon_cdp)
 - plan / top decision = Astra on Work + Neon CDP (lane id argon_cdp) (Sol if Astra is out)
 - diagnose = Neon CDP (lane id argon_cdp) -> ChatGPT Chat -> Perplexity
 - coderpxA = plans on Carbon (AGY only, `--caller coderpxA`); consults Opus 5.5/Fable or read-only Codex Astra via `diagnose`/`grill`; Carbon plans use non-Gemini `grill`/`review`; Sonnet via `perplexity_sonnet` (never AGY Sonnet); `dszuber` excluded from Gemini CDP (Neon/Hydrogen only)
+For a new AGY implementation job, manually select lane `agy_helium_high` with model `gemini-helium-high`. Use it only when the installed registry supports exact selection, existing permissions authorize the route, and model identity and entitlement can be verified. If a prerequisite is missing, report Helium unavailable. Do not substitute Hydrogen or Neon, switch accounts automatically, or bypass permissions or guards.
 Reviewers are always a different family than the author; every non-impl answer must start with a MODEL line that matches.
 
 Hard rules:
