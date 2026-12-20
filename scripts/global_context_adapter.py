@@ -35,7 +35,7 @@ STARTUP_ALLOWED_TAGS: tuple[str, ...] = ("startup", "metadata")
 VALID_STARTUP_SOURCES: frozenset[str] = frozenset({"startup", "resume", "clear"})
 
 EXPECTED_MANIFEST_SCHEMA = "apps-shared.context-manifest.v1"
-DEFAULT_TIMEOUT_S = 0.65
+DEFAULT_TIMEOUT_S = 1.10
 MIN_TIMEOUT_S = 0.05
 MAX_TIMEOUT_S = 1.5
 MAX_STARTUP_SOURCES = 4
