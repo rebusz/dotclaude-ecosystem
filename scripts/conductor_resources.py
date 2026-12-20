@@ -89,6 +89,7 @@ PROVIDER_SOURCE_CAPACITY = 3
 KNOWN_RESOURCE_KEYS = frozenset({RESOURCE_KEY}) | CDP_POOLS | PROVIDER_POOLS
 DEFAULT_POOL_CAPACITIES = {
     **{key: PROVIDER_SOURCE_CAPACITY for key in PROVIDER_POOLS},
+    "provider:antigravity": 5,
     "host:heavy": 1,
     "cdp:perplexity": 4,
     "cdp:chatgpt": 4,
@@ -362,7 +363,21 @@ class HostResourceManager:
             )
         if self.store is not None:
             pool = self.store.get_resource_pool(resource_key)
-            if pool is None:
+            if resource_key == "provider:antigravity" and (pool is None or pool.capacity == 3):
+                default = HostResourcePool(resource_key=resource_key, capacity=DEFAULT_POOL_CAPACITIES[resource_key])
+                # Migrate only the old default. Other settings and custody rows
+                # survive, including changes made since the read above.
+                with self.store._connection() as conn:
+                    conn.execute(
+                        """
+                        INSERT INTO host_resource_pools (resource_key, capacity, enabled, schema_version)
+                        VALUES (?, ?, 1, ?)
+                        ON CONFLICT(resource_key) DO UPDATE SET capacity = excluded.capacity
+                        WHERE host_resource_pools.capacity = 3
+                        """,
+                        (default.resource_key, default.capacity, default.schema_version),
+                    )
+            elif pool is None:
                 default_capacity = DEFAULT_POOL_CAPACITIES.get(resource_key, 1)
                 # HRL-R2 intentionally has no environment-configurable capacity.
                 self.store.save_resource_pool(
@@ -1900,7 +1915,7 @@ class HostResourceManager:
             f"SELECT COUNT(*) FROM host_resource_requests WHERE resource_key IN ({','.join('?' for _ in keys)}) "
             "AND state IN ('ACTIVE','INHERITED','RECOVERY_REQUIRED')", keys).fetchone()[0]
         # Missing PID/heartbeat, expiry and uncertain results never create space.
-        capacity = max(PROVIDER_SOURCE_CAPACITY, DEFAULT_POOL_CAPACITIES.get(f"cdp:{source}", 0))
+        capacity = max(DEFAULT_POOL_CAPACITIES[f"provider:{source}"], DEFAULT_POOL_CAPACITIES.get(f"cdp:{source}", 0))
         return count >= capacity
 
     def _promote_related_locked(self, conn: Any, *, resource_key: str, actor: str) -> Optional[Dict[str, Any]]:
