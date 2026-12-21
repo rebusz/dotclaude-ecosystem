@@ -1,110 +1,29 @@
-# Shared Agent Core
+# Shared safety rules
 
-## Ecosystem
+## Trading authority
 
-- Work primarily under `D:/APPS/<repo>`. Tsignal executes; WatchF is advisory/discovery; TsignalLAB researches. Obsidian Flow is being retired (operator 2026-12-07): build nothing new on it; LAB control and the operator GUI move to WatchF; the successor for its memory role is undecided.
-- Trading data flows one way (Tsignal -> TsignalLAB -> downstream consumer; Obsidian Flow held that hop until its 2026-12-07 retirement and its successor is undecided). Reverse insight travels ONLY through the validated async seam (candidate store + validation gate + shadow + signed operator GO); nothing outside the live brain writes live decision/order state. Full contract -> `agent-rules/refs/data-flow-seam.md`. This is a DATA-FLOW boundary, not a restriction on which files an agent may edit.
-- Read `D:/APPS/_shared/PORTS.md` before changing or starting local servers.
+- Tsignal executes and TsignalLAB researches. WatchF and external signals remain advisory. Trading data flows Tsignal → TsignalLAB → downstream consumers. Reverse input must pass the validated async seam (`D:/dotclaude/dotclaude-ecosystem/agent-rules/refs/data-flow-seam.md`) with candidate store, validation, shadow and signed operator GO. Only the live brain writes live decision and order state.
+- Agents may edit and test execution code and perform read-only live diagnosis, including authentication, entitlements, connectivity, positions and orders. Paper/practice submits need no live approval.
+- Submitting, modifying or cancelling orders, arming automation, or changing enablement on real-money or Topstep Combine accounts requires explicit just-in-time operator GO. Production deployment and destructive actions also require just-in-time GO. Respect permissions, pauses and RTH restart gates. R2 contract/persistence/ingestion and R3 execution/runtime/order changes require standing operator GO for their scope.
+- Paper/live parity is binding (`D:/dotclaude/dotclaude-ecosystem/agent-rules/refs/paper-live-parity.md`). Use one execution path with account, port, credentials and enablement as data. Emergency-off and flatten default ON and behave identically. Execution changes need real-path evidence on both surfaces, including failure/rollback. Restart and persistence evidence must demonstrate a round trip.
 
-## Repo Truth
+## Access and ownership
 
-- Plans, audits, postmortems, and design docs live in the project repo under `design/plans/`, `design/audits/`, or `design/visions/`; scratch locations are temporary. Commit and push them when the repo has a tracked remote and no unrelated changes are staged.
-- When asked "what next" or about priorities, check the repo `IDEA_BOX.md` and the ecosystem idea box before inventing a new backlog.
+- Preserve unrelated dirty changes. Stage only intentional task files. Keep credentials, tokens, local environment files and confidential data out of Git and unauthorized provider requests.
+- Preserve process owners, locks and uncertain attempts. Follow binding custody rules for unconfirmed reviews. Never retry, replace or duplicate an uncertain implementation, forge a lease, bypass a denial or clean another active session's worktree. Manual janitor reaping requires approval and quiescence. An unlocked clean worktree alone is insufficient evidence.
+- Verify provider identity and entitlement before use. CDP requires operator-started, signed-in Chrome. Gemini CDP excludes protected accounts and Carbon. Never rotate accounts automatically. Antigravity audit access is read-only in a sandbox.
+- Source ceilings count active and uncertain attempts across accounts, models and clients. AGY has five slots. ChatGPT, Perplexity, Cursor, non-AGY Gemini, z.ai and Claude each have three. Native Codex is subject to platform limits.
+- Space Bunny requires explicit selection and operator-designated nonconfidential R0/R1 scope. Never send confidential source, secrets, account information or global agent instructions to OpenRouter.
+- Read `D:/APPS/_shared/PORTS.md` before starting or changing local servers. Fail on a canonical port conflict. Preserve the owner of existing long-running processes.
 
-## Risk Classes — care, not access
+## Conductor and workstation resources
 
-- R0 docs/prompts; R1 non-live tooling, tests, mirrors; R2 contracts/persistence/ingestion; R3 execution/runtime/order path.
-- The R-class scales CARE — plan, blast radius, rollback, targeted validation, and for R2/R3 a standing operator GO. It never forbids ACCESS.
-- **Agents design, edit, refactor, and test all code — broker API, order path, and live-path code included.** There is no forbidden code. Detouring around the live path out of caution is itself a defect: that is what produced the paper/live divergence documented in `agent-rules/refs/paper-live-parity.md`.
-- **Paper/live parity is binding.** One execution code path serves both surfaces; account, port, credentials, and enablement are DATA, never code branches. A `*_paper_only` fork, a live-only special case, or an execution change validated only on paper is a ship-blocker.
-- **Live READ is free**: connecting to real accounts for read-only diagnosis (auth, entitlements, connectivity, position/order readback) needs no extra approval.
-- **The TRIGGER is gated**: order submit/modify/cancel, arming automation, or flipping enablement flags on REAL-MONEY or TOPSTEP COMBINE accounts requires explicit just-in-time operator GO. Paper/practice submits are free.
-- Emergency-off and flatten paths must behave identically on both surfaces and default ON.
-- External signals stay advisory unless the operator explicitly changes that boundary.
+- Heavy pytest uses Conductor's capacity-one `host:heavy` lease. Focused pytest, browser work, builds, replays, docs, Git and readback are lightweight. CDP uses separate `cdp:*` pools.
+- At most one bounded child may inherit its active attempt's `TDCONDUCTOR_LEASE_ID`. Forged, stale or expired leases and `RECOVERY_REQUIRED` fail closed. Keep the slot while the matching owner lives. When the recorded owner is gone, stale recovery and expired-heartbeat slots auto-release after `TDCONDUCTOR_STALE_SLOT_TTL_S` (default 900 seconds, 0 disables).
+- Bounded pytest runs only as `<python> -m pytest <args>` through a retained `Popen` handle with `shell=False`. WMI/CIM or process lists cannot replace process ownership evidence. `authorize --interactive` requires an operator and the exact TTY-verified GO. Flags, inbox, environment, MCP and delegation cannot authorize it.
+- Check storage ceilings and retention status before another heavy lane. Retention is report-only. The self-hosted GitHub Actions pool is exempt from `host:heavy` and remains governed by pool size, BelowNormal priority, pilot SLO drain ladder and `TsignalCiWatchdog` evidence at `~/.claude/state/ci_watchdog/`.
 
-## Execution Defaults
+## GitHub protections and spending
 
-- Supervisor owns vision, strategic and tactical goals, critical path and delivery. Delegate disjoint lanes in parallel. Reassess all lanes on each result. Isolate CDP, CI and quota issues to dependents.
-- All CoderPX variants follow the supervisor contract and D:/dotclaude/dotclaude-ecosystem/agent-rules/refs/supervisor-model-roster.md §0. Manage native child sessions directly with explicit model and effort, without dispatch. External routes use lanes.json and dispatch.py lane. Report quota/DOWN immediately. Apply documented fallback and custody rules.
-- An approved plan (GO) or explicit instruction to execute the whole plan, handoff or module carries standing GO through in-scope fixes, review, CI, merge and sync. No repeat GO per step or SHA. Respect scope and destructive-action, deployment, permission, RTH restart and live-trigger gates. Overnight, park only gated scope and continue every authorized lane. Respect pauses.
-- Run functional tests from the first implementation, before review. Report tested behavior, open work, repo and deployment state.
-
-## Conductor Host-Resource Gate
-
-- Only heavy pytest runs use Conductor's capacity-one `host:heavy` lease.
-- CDP uses its independent `cdp:*` pools and never waits for `host:heavy`.
-- Playwright/browser work, builds, replays, docs, Git and readback are not heavy tasks; focused pytest keeps its existing lightweight classification.
-- A bounded child may inherit an active attempt-scoped
-  `TDCONDUCTOR_LEASE_ID` once; a second concurrent inherited child, forged or
-  stale token, expired lease, or `RECOVERY_REQUIRED` state fails closed. There
-  is no preemption or automatic retry across an ambiguous owner. Stale slots in
-  `RECOVERY_REQUIRED` or with expired lease heartbeats are auto-released after
-  TTL (default 900 s, env `TDCONDUCTOR_STALE_SLOT_TTL_S`, 0 disables) when no
-  recorded owner process is alive; live matching owners keep the slot.
-- Bounded pytest uses only `<python> -m pytest <args>` with a retained
-  `Popen` handle and `shell=False`; WMI/CIM/process-list polling and arbitrary
-  shell execution are not substitutes for ownership evidence.
-- `authorize --interactive` is an operator-only tty-verified coordinator
-  handshake with an exact prompted GO. Authorization cannot be granted by
-  argv flags alone, inbox, environment, MCP, or agent assignment paths.
-- Storage growth is read back with numeric ceilings and report-only retention;
-  status must be checked before starting another heavy lane.
-- **CI runner pool exemption (decided 2026-08-13, zero-spend CI plan §8):** the
-  workstation's GitHub Actions self-hosted runner pool is EXEMPT from the capacity-one
-  `host:heavy` lease — governed instead by pool size, BelowNormal priority, the pilot
-  SLO drain ladder, and `TsignalCiWatchdog` readback (`~/.claude/state/ci_watchdog/`).
-
-## Land-On-Main Lifecycle
-
-- Finished, locally validated work reaches `main` under your own hands — the operator never hand-reconciles commits, merges, or divergence.
-- ONE clean path per change: branch -> validate -> commit -> draft PR -> risk-routed review gate -> `gh pr ready` -> squash-merge -> fast-forward the operator's main checkout. Report it in one line.
-- Never create avoidable divergence (no cherry-pick onto local main alongside a PR for the same change). An agent usually works in a `.claude/worktrees/...` branch while the operator runs from `D:/APPS/<repo>`; after merge, fast-forward that checkout.
-- R2/R3 lands via draft PR + review gate — never direct-push or self-merge to `main`; R0 docs and CI-ignored paths may use the normal flow. Real-money/Combine triggers, production deploys, and destructive actions still need just-in-time GO. Details -> `agent-rules/refs/delegated-execution-protocol.md`.
-- **CI uses included GitHub Actions capacity with local fallback (2026-10-24).** Portable private jobs need fresh account-wide quota admission for standard hosted runners; near quota or unknown/stale usage routes locally. Keep the `rebusz` Actions budget **$3/month, hard stop ON**. Public repos use standard hosted runners; public/untrusted code never reaches the trusted workstation. Host-affine/pinned jobs stay local. Verify routes, required checks and runner evidence before push/ready/rerun; missing evidence is BLOCKED. Full policy: `D:/dotclaude/dotclaude-ecosystem/agent-rules/refs/self-hosted-ci-only.md`.
-
-## Commit And Push Defaults
-
-- Commit coherent, tested units; push when the branch tracks a remote and validation ran (or say why it did not). Report "done" only when committed AND pushed, naming branch/PR/SHA.
-- Stage only files you intentionally changed; never auto-commit secrets, env files, generated junk, large binaries, or work the operator marked read-only.
-
-## Repo Hygiene
-
-- Integrate small and often — a fast-forward is safe, a far-diverged branch is where merges break.
-- A daily janitor (`git_hygiene.py`, Windows task `TsignalGitHygiene`) writes a DRY-RUN report and a primary-off-main / unpushed-R3 alarm under `~/.claude/state/git_hygiene/`; it reaps nothing on its own. Reaping is manual and gated (`--apply`), safe only when other sessions are quiesced — a clean worktree from a runtime that does not lock is not protected. Lock your worktree if your runtime can.
-
-## Review Gate
-
-- Stamp risk at plan creation. Use **Review Workflow Routing** in `skills/master-agent/SKILL.md`.
-- `/fwf` and `/fwp` own the R1/R2/R3 lifecycle when used, including blocking `review`. No duplicate reviews. Audit and matrix runners stay internal. R0 workflow optional.
-- Max 2 advisory rounds per change across handoffs. Supervisor decides scope and findings. Round 2 checks fixes and regressions only. R3 missing final clearance after cap gets one independent exact-head safety check per roster §0. No third advisory round or self-clear. Keep safety, packet, independent exact-head, external preflight, secret rejection, draft PR and CI gates.
-
-## Evidence Discipline
-
-- Tests must drive the REAL code path, including the failure/rollback branch — no mock that skips the broker submit, no fixture faking restart adoption, no test against a disabled path. Persistence/restart DoD is a round-trip, not a post-state fixture.
-- Fail closed when summarizing: preserve nonzero exit codes, timeouts, skipped critical tests, and the first failing assertion with its artifact path. Say "passed" only when the exit code is 0 AND the intended target actually ran.
-- Ground specific claims — numbers, named sources, causal statements — in something checkable, or drop them.
-
-## Ship-On Default
-
-- Features land ENABLED after tests unless an approved plan says otherwise. Do not invent soak periods, shadow-only defaults, or disabled flags "for safety". A necessary kill switch defaults ON with a documented emergency-off path.
-
-## Context Discipline
-
-- For every project and runtime, read root agent files and required contracts first. Use code-graph/impact tools for multi-file work, renames, public contracts and blast radius (CLI fallback, then report the fallback). Read targeted symbols and line ranges before whole files. Load task-specific refs on demand, keep hot indexes current, and use only ecosystem-relevant MCP servers and connectors.
-- Cap routine tool output at `max_output_tokens: 1000` or the closest supported limit. Expand when needed for a decision or verification. Preserve raw evidence and failure status. Use completion events or bounded waits and avoid redundant polls.
-- Give each authorized child a bounded task, write set and definition of done. Keep a compact handoff at milestones, pauses and compaction. Close completed child sessions. Resume from the handoff and source artifacts.
-- Use scripts for deterministic work. For native model work, select supported model and effort by difficulty: Luna for routine tasks, Terra for components, Sol for integration and Astra for hard or critical decisions. Honor explicit operator choices and roster §0. Keep all review, CI, permission and safety gates. Full procedure -> `agent-rules/refs/token-budget-protocol.md`.
-
-## Operator Reporting Style
-
-- Lead with the outcome or the action taken; explanation comes after.
-- Number multi-step work; keep lists to five items or fewer.
-- End with exactly ONE concrete next action, not a menu of options.
-- Report errors matter-of-factly: what failed, plus the evidence path. No softening, no burying.
-- Restate load-bearing runtime state when it matters (process alive? armed? which account? which checkout?).
-- No preamble, no closers, no tangents. Wins get one line.
-
-## Agent Rules Maintenance
-
-- Shared instructions are generated from `D:/dotclaude/dotclaude-ecosystem/agent-rules`; generated content stays inside `AGENT-RULES` managed blocks, and manual local sections stay outside them.
-- Edit the source and re-run `scripts/sync_agent_rules.py --write`; never hand-edit a managed block in a target file.
+- R2/R3 changes require a draft PR, independent exact-head clearance and required checks before landing. No direct pushes or self-merges. Keep binding repository protections and secret rejection in force. Missing, skipped, failed or timed-out required evidence does not clear a gate.
+- Keep the `rebusz` Actions budget at **$3/month with the hard stop ON**. Portable private jobs need fresh account-wide quota admission for included hosted runners. Unknown, stale or near-limit quota routes locally. Host-affine/pinned jobs stay local. Public/untrusted jobs stay off the trusted workstation. Verify route, required checks and runner evidence before push, ready or rerun. See `D:/dotclaude/dotclaude-ecosystem/agent-rules/refs/self-hosted-ci-only.md`.
