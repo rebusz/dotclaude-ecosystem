@@ -1,13 +1,17 @@
-# Token Budget Protocol — deep procedure (read on demand)
+# Token Budget Protocol
 
-Pointer target from `agent-rules/core.md` → `## Context And Token Hygiene` → `### Token Budget Protocol`. The load-bearing invariant stays in `core.md`; this file holds the full procedure, loaded only when a token-budget decision is in play.
+The shared [Context Discipline rules](../core.md#context-discipline) apply across all projects and runtimes. Use this procedure when scoping a broad investigation, delegating work or resuming from a handoff.
 
-- Context floor beats token savings: read root agent files, selected plan context, and task-specific safety contracts before pruning context. For Tsignal runtime/server work, `D:/APPS/_shared/PORTS.md` and repo `AGENTS.md` remain mandatory.
-- Budget before breadth: for broad audits or investigations, name the evidence path, likely expensive reads/tools, stop condition, and no-go boundaries before loading large context.
-- Prefer bounded reads: use indexes, `rg` hit lists, manifests, summaries, and line-window reads before full-file loads or transcript-sized dumps.
-- Fail closed on summaries: noisy command summaries must preserve nonzero exit codes, timeouts, skipped critical tests, stderr error groups, first failing assertion or node, and the raw artifact path. Say "passed" only when exit code is zero and the expected target actually ran.
-- Budget external surfaces: use browser, connector, graph refresh, or broad MCP calls only when they answer a specific question unavailable from local truth.
-- Do not prune connectors, skills, MCP servers, or account-level surfaces without audit evidence and explicit GO; record owner, affected projects, rollback path, and whether the action is manual/account-level.
-- Token-budget rules are subordinate to risk classes, repo boundaries, the real-money/Combine trigger gate, and paper/live parity (`agent-rules/refs/paper-live-parity.md`). Never skip reading the live path to save tokens — an untested live path is the expensive failure, not the extra read.
-- Scope handoff tokens: any next GO token must include scope, risk class, no-go boundaries, and a requirement to refresh repo truth before execution.
-- Use compact handoffs when pausing or compacting: include repo/cwd, branch/HEAD, dirty-tree boundary, files changed, validation, blockers, exact next command or GO token, and explicit no-go boundaries.
+## Reads and evidence
+
+- Read root agent files, relevant plan context and required safety contracts before narrowing the rest. For runtime or server work, follow repo rules and the shared `D:/APPS/_shared/PORTS.md` requirement. Inspect the live path when the task or paper/live parity calls for it. Keep active entries in hot indexes such as `MEMORY.md` and `AGENTS.md`, archive completed entries, and restore them if they reopen.
+- For broad work, identify the evidence needed, likely expensive reads, stop condition and no-go boundaries. Use indexes, code-graph results and `rg` to find relevant symbols, then read the smallest useful line range. Expand when a contract, dependency, failure or validation warrants it. Use browser, connectors and other broad queries when they answer a specific question that the available evidence cannot. Do not prune connectors, skills, MCP servers or account-level surfaces without audit evidence and explicit GO. Record the owner, affected projects, rollback path, and whether the action is manual or account-level.
+- Set `max_output_tokens: 1000` on routine tool calls when supported. Otherwise use the closest supported cap or ask the command for a compact readback. Raise the cap for required context or verification. For noisy output, retain the full raw evidence in the tool or a scoped artifact before clipping what enters the conversation. A summary must preserve the actual exit status, timeouts, skipped critical checks, stderr error groups, the first failing assertion or node, and the raw evidence location. Report a pass only when the intended target ran and returned zero.
+
+## Waits, assignments and handoffs
+
+- Prefer completion events or supported wait commands for jobs, CI and child sessions. When polling is needed, tie the next bounded check to expected progress or a deadline. Continue independent work while waiting. Recheck sooner when an error or new evidence requires action.
+- Give each authorized assignment a narrow objective, scope, owned write set, dependencies, and definition of done with verification. Reuse scripts for deterministic searches, validation and status reads. Match native model and effort to the assignment using roster §0 and the current platform catalog. Use Codex Luna, Terra, Sol and Astra as defaults for routine, component, integration and hard or critical work respectively, where available. Follow explicit operator selections and record the reason for escalation to Astra. The current platform's supported choices govern Claude and other native sessions.
+- At delivery milestones, research phase completion, pauses and compaction, update one existing handoff with the repo and cwd, branch and HEAD, owner and dirty-tree boundary, changed files, validation and artifact links, blockers, no-go boundaries and exact next action. Include scope, risk class, no-go boundaries and a repo refresh requirement in any next GO token. Keep the source artifacts and attempt receipts. Resume from the handoff and current repo truth, avoid copying transcript history, and close completed child sessions.
+
+Token savings leave risk classes, repo boundaries, review, CI, attempt custody, permissions, deployment, live triggers and paper/live parity in force.
