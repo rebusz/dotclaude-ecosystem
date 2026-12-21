@@ -65,7 +65,7 @@ def test_global_cdp_safeguards_and_legacy_dispatch_contract() -> None:
                   "excludes protected accounts and Carbon", "Never rotate accounts automatically"):
         assert guard in core
     assert "Manage native child sessions directly" not in core
-    assert (ROOT / "agent-rules" / "refs" / "supervisor-model-roster.md").is_file()
+    assert "supervisor-model-roster" not in core
     assert "../coderpxG/SKILL.md" in skill
     assert "no Codex CLI fallback" in skill
     assert "--role luna" not in skill
