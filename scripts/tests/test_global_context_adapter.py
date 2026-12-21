@@ -25,10 +25,6 @@ import session_state as state  # noqa: E402
 _APPS_SHARED_CONTEXT_SRC = Path(
     "D:/APPS/_worktrees/apps-shared-global-context-20261220/context"
 )
-_CONTRACT_SENTINEL = (
-    "Supervisor contract (binding, enforced by hooks)\n"
-    "Sentinel framing line for global context tests.\n"
-)
 
 
 def _sha256(text: str) -> str:
@@ -124,11 +120,6 @@ def _write_registry(
         ],
     }
     path.write_bytes(json.dumps(registry).encode("utf-8"))
-    return path
-
-
-def _write_contract(path: Path) -> Path:
-    path.write_bytes(_CONTRACT_SENTINEL.encode("utf-8"))
     return path
 
 
@@ -467,7 +458,6 @@ class TestGlobalContextAdapterE2E(unittest.TestCase):
         self.tmp = Path(self._tmp.name)
         self.compiler_root = _copy_v1_compiler(self.tmp / "compiler_root")
         self.state_dir = self.tmp / "state"
-        self.contract = _write_contract(self.tmp / "supervisor-contract.md")
         self.env_file = self.tmp / "claude-env.sh"
 
     def tearDown(self) -> None:
@@ -478,11 +468,9 @@ class TestGlobalContextAdapterE2E(unittest.TestCase):
             "CLAUDE_SESSION_REGISTRY": str(registry),
             "CLAUDE_SESSION_STATE_DIR": str(self.state_dir),
             "CLAUDE_ENV_FILE": str(self.env_file),
-            "SUPERVISOR_CONTRACT_PATH": str(self.contract),
             "GLOBAL_CONTEXT_COMPILER_ROOT": str(
                 compiler_root if compiler_root is not None else self.compiler_root
             ),
-            "SESSION_ROUTER_NO_PROBE": "1",
         }
 
     def test_startup_and_resume_through_session_router_cli(self) -> None:
@@ -512,14 +500,13 @@ class TestGlobalContextAdapterE2E(unittest.TestCase):
         self.assertLess(elapsed, 2.5)
         out = json.loads(proc.stdout)
         ctx = out["hookSpecificOutput"]["additionalContext"]
-        self.assertTrue(ctx.startswith(_CONTRACT_SENTINEL))
+        self.assertTrue(ctx.startswith("Repo=proj; "))
         self.assertIn("CONTEXT_PACKET v1", ctx)
         self.assertIn("Startup fixture idea", ctx)
         self.assertNotIn("LEGACY_HANDOFF_MUST_NOT_APPEAR", ctx)
         self.assertNotIn("Recent handoff candidate", ctx)
         self.assertIn(":startup", ctx)
-        body = ctx[len(_CONTRACT_SENTINEL) :]
-        self.assertLessEqual(len(body), router.FULL_CONTEXT_MAX_CHARS)
+        self.assertLessEqual(len(ctx), router.FULL_CONTEXT_MAX_CHARS)
 
         # Resume preserves existing session plan and compiles resume task_id.
         plan_path = self.state_dir / "session_plan_sess-e2e.json"
@@ -536,7 +523,7 @@ class TestGlobalContextAdapterE2E(unittest.TestCase):
         self.assertEqual(proc2.returncode, 0, proc2.stderr)
         out2 = json.loads(proc2.stdout)
         ctx2 = out2["hookSpecificOutput"]["additionalContext"]
-        self.assertTrue(ctx2.startswith(_CONTRACT_SENTINEL))
+        self.assertTrue(ctx2.startswith("Repo=proj; "))
         self.assertIn("CONTEXT_PACKET v1", ctx2)
         self.assertIn(":resume", ctx2)
         self.assertIn("Keep existing goal", ctx2)
@@ -563,7 +550,7 @@ class TestGlobalContextAdapterE2E(unittest.TestCase):
         specific = out["hookSpecificOutput"]
         self.assertNotIn("sessionTitle", specific)
         ctx = specific["additionalContext"]
-        self.assertTrue(ctx.startswith(_CONTRACT_SENTINEL))
+        self.assertTrue(ctx.startswith("Repo=codex_proj; "))
         self.assertIn("CONTEXT_PACKET v1", ctx)
         self.assertIn("recipient=host:codex:session-start", ctx)
         self.assertIn("Codex startup ok", ctx)
@@ -595,8 +582,10 @@ class TestGlobalContextAdapterE2E(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         out = json.loads(proc.stdout)
         ctx = out["hookSpecificOutput"]["additionalContext"]
-        self.assertTrue(ctx.startswith(_CONTRACT_SENTINEL))
-        self.assertIn("Repository not registered", ctx)
+        self.assertEqual(
+            ctx,
+            "[session-lifecycle] Repository not registered; full routing skipped.",
+        )
         self.assertFalse((self.tmp / "compiler_ran.marker").exists())
         self.assertFalse(self.state_dir.exists())
 
@@ -632,7 +621,7 @@ class TestGlobalContextAdapterE2E(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         out = json.loads(proc.stdout)
         ctx = out["hookSpecificOutput"]["additionalContext"]
-        self.assertTrue(ctx.startswith(_CONTRACT_SENTINEL))
+        self.assertTrue(ctx.startswith("Repo=denied_proj; "))
         self.assertIn("CONTEXT_PACKET v1", ctx)
         self.assertIn("denied=3", ctx)
         self.assertNotIn(secret_token, ctx)
@@ -674,7 +663,7 @@ class TestGlobalContextAdapterE2E(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         out = json.loads(proc.stdout)
         ctx = out["hookSpecificOutput"]["additionalContext"]
-        self.assertTrue(ctx.startswith(_CONTRACT_SENTINEL))
+        self.assertTrue(ctx.startswith("Repo=main_repo; "))
         self.assertIn("CONTEXT_PACKET v1", ctx)
         self.assertIn(f"head={wt_head}", ctx)
         self.assertIn("LINKED_WORKTREE_ONLY_MARKER", ctx)
@@ -731,7 +720,7 @@ class TestGlobalContextAdapterE2E(unittest.TestCase):
                 self.assertLess(elapsed, 2.5)
                 out = json.loads(proc.stdout)
                 ctx = out["hookSpecificOutput"]["additionalContext"]
-                self.assertTrue(ctx.startswith(_CONTRACT_SENTINEL))
+                self.assertTrue(ctx.startswith("Repo=fallback_proj; "))
                 self.assertNotIn("CONTEXT_PACKET v1", ctx)
                 self.assertNotIn("Fallback idea visible", ctx)
                 self.assertIn("global context unavailable", ctx)
