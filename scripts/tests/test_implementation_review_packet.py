@@ -194,8 +194,7 @@ class ExternalReviewWorkflowContractTests(unittest.TestCase):
         for risk in ("R0", "R1", "R2", "R3"):
             with self.subTest(risk=risk):
                 self.assertRegex(text, rf"\|\s*{risk}\s*\|")
-        # `core.md` calls the audit and matrix runners internal stages, so the
-        # routing table must not advertise one as a public workflow topology.
+        # The routing table must not advertise internal runners as public workflows.
         self.assertNotIn("CEO -> matrix ->", text)
 
     def test_the_external_review_gate_survives_somewhere_in_the_skill_tree(self) -> None:
@@ -247,26 +246,25 @@ class ExternalReviewWorkflowContractTests(unittest.TestCase):
         self.assertIn('for skill in "${CODEX_SKILLS[@]}"', shell)
         self.assertIn('$CODEX_HOME/skills/$skill', shell)
 
-    def test_global_policy_references_master_router_and_two_full_workflows(self) -> None:
+    def test_global_policy_preserves_protected_landing_without_workflow_routing(self) -> None:
         text = (ROOT / "agent-rules" / "core.md").read_text(encoding="utf-8")
 
-        self.assertIn("Review Workflow Routing", text)
-        self.assertIn("`/fwf` and `/fwp` own the R1/R2/R3 lifecycle", text)
-        self.assertIn("blocking `review`", text)
-        self.assertNotIn("/fw close", text)
-        self.assertNotIn("`/audit`", text)
-        self.assertNotIn("external implementation review for every non-empty code diff", text)
+        for gate in ("draft PR", "independent exact-head clearance", "required checks",
+                     "No direct pushes or self-merges", "secret rejection", "$3/month"):
+            with self.subTest(gate=gate):
+                self.assertIn(gate, text)
+        for workflow in ("Review Workflow Routing", "/fwf", "/fwp", "/fw close", "`/audit`"):
+            with self.subTest(workflow=workflow):
+                self.assertNotIn(workflow, text)
 
-    def test_codex_overlay_keeps_runners_internal_to_two_workflows(self) -> None:
+    def test_codex_overlay_has_no_workflow_or_model_routing(self) -> None:
         text = (ROOT / "agent-rules" / "overlays" / "codex-global.md").read_text(encoding="utf-8")
 
-        self.assertIn("Review Workflow Routing", text)
-        self.assertIn("`/fwf` and `/fwp` are the only public full-workflow commands", text)
-        self.assertIn("The only internal runner for R1/R2/R3 is `D:/APPS/_shared/audit/fuse.py`", text)
-        self.assertIn("`--synthesizer gpt`", text)
-        self.assertNotIn("/fw close", text)
-        self.assertNotIn("`/audit`", text)
-        self.assertNotIn("To audit a plan/design", text)
+        for instruction in ("plan_context_loader", "plan_context_updater", "Review Workflow Routing",
+                            "/fwf", "/fwp", "fuse.py", "--synthesizer", "MODEL_ROSTER", "/fw close",
+                            "`/audit`", "To audit a plan/design"):
+            with self.subTest(instruction=instruction):
+                self.assertNotIn(instruction, text)
 
     def test_all_declared_skills_exist_on_disk(self) -> None:
         skills_dir = ROOT / "skills"

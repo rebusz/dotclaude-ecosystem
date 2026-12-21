@@ -62,7 +62,8 @@ def test_both_installers_read_only_through_the_validator(name: str) -> None:
     assert "npx --yes skills" not in text  # the CLI version comes from the lockfile
 
 
-def test_the_overlay_pins_code_review_graph() -> None:
+def test_claude_overlay_keeps_audio_safeguard_without_tool_routing() -> None:
     text = (ROOT / "agent-rules" / "overlays" / "claude-global.md").read_text(encoding="utf-8")
-    assert "uvx code-review-graph " not in text
-    assert "uvx code-review-graph@" in text
+    assert "explicit opt-in for sound" in text
+    assert "Trading runtime alerts may sound by default" in text
+    assert "code-review-graph" not in text
