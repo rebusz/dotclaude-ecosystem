@@ -15,3 +15,9 @@ The shared [Context Discipline rules](../core.md#context-discipline) apply acros
 - At delivery milestones, research phase completion, pauses and compaction, update one existing handoff with the repo and cwd, branch and HEAD, owner and dirty-tree boundary, changed files, validation and artifact links, blockers, no-go boundaries and exact next action. Include scope, risk class, no-go boundaries and a repo refresh requirement in any next GO token. Keep the source artifacts and attempt receipts. Resume from the handoff and current repo truth, avoid copying transcript history, and close completed child sessions.
 
 Token savings leave risk classes, repo boundaries, review, CI, attempt custody, permissions, deployment, live triggers and paper/live parity in force.
+
+## Local Codex measurement
+
+Run `python -I scripts/codex_token_report.py --start <installation-UTC-ISO> --directory <private-output-directory>` daily with the same start time. Keep the output outside Git. The report reads indexed local Codex counters and needs no model call. The paired scripts must stay together.
+
+Check `report.md` and the coverage in `latest.json`. The initial partial week is provisional. Compare the first seven days in `week-1.json` with the preceding seven days and use the rolling comparison thereafter. Negative post-minus-baseline values indicate lower observed use. Check calls, uncached input and generated output per session and per call alongside task mix, regressions and verification results. Session counts include workers. These figures cannot establish causal savings, billing, quality or usage by other providers.
