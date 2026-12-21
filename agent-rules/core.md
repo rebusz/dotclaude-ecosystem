@@ -90,10 +90,10 @@
 
 ## Context Discipline
 
-- Intent-layers first: read the repo's root `CLAUDE.md`/`AGENTS.md` and its refs as the architecture map instead of blind-scanning for entry points.
-- Progressive disclosure: load skills, refs, and deep docs when the task matches. Keep always-loaded files lean — deep procedure belongs in skills, `agent-rules/refs/`, `design/`, or nested module files. Hot indexes (`MEMORY.md`, `AGENTS.md`) are working sets, not append logs: move DONE entries to a cold archive, promote them back if they reopen.
-- Prefer code intelligence over guessing: for any work touching more than one file/module, renaming a symbol, changing a public contract, or judging blast radius, use the available code-graph/impact tools first (inspect the exposed tool surface — names differ across runtimes; `code-review-graph` CLI otherwise). State the fallback when you use one.
-- Keep only ecosystem-relevant MCP servers and connectors active. When context fills or a research phase ends, checkpoint conclusions to durable memory/handoff and continue from that summary. Budget before breadth; prefer bounded reads. Full procedure -> `agent-rules/refs/token-budget-protocol.md`.
+- For every project and runtime, read root agent files and required contracts first. Use code-graph/impact tools for multi-file work, renames, public contracts and blast radius (CLI fallback, then report the fallback). Read targeted symbols and line ranges before whole files. Load task-specific refs on demand, keep hot indexes current, and use only ecosystem-relevant MCP servers and connectors.
+- Cap routine tool output at `max_output_tokens: 1000` or the closest supported limit. Expand when needed for a decision or verification. Preserve raw evidence and failure status. Use completion events or bounded waits and avoid redundant polls.
+- Give each authorized child a bounded task, write set and definition of done. Keep a compact handoff at milestones, pauses and compaction. Close completed child sessions. Resume from the handoff and source artifacts.
+- Use scripts for deterministic work. For native model work, select supported model and effort by difficulty: Luna for routine tasks, Terra for components, Sol for integration and Astra for hard or critical decisions. Honor explicit operator choices and roster §0. Keep all review, CI, permission and safety gates. Full procedure -> `agent-rules/refs/token-budget-protocol.md`.
 
 ## Operator Reporting Style
 
