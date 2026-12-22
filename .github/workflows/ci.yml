@@ -14,6 +14,9 @@ name: CI
 # Routing: operator policy 2026-10-24 permits free standard hosted compute
 # for public repositories. There is no fallback to a trusted local runner.
 
+# One run per bundle (operator 2026-12-22): a PR is tested only when it is ready and its
+# branch is `bundle/*`, which joins many finished PRs. A single-change PR stays a draft with
+# local test results; its skipped checks are not green, so it is not merged on its own.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -32,10 +35,10 @@ concurrency:
 
 jobs:
   suite:
-    # Preserve draft batching and the existing same-repository PR admission.
     if: >-
       github.event_name == 'push' ||
-      (github.event.pull_request.draft == false &&
+      (startsWith(github.head_ref, 'bundle/') &&
+       github.event.pull_request.draft == false &&
        github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: windows-latest
     timeout-minutes: 30
