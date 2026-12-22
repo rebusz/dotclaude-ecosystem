@@ -25,5 +25,6 @@
 
 ## GitHub protections and spending
 
+- One full CI run per bundle, none per single change, in every repository and on the shared Linux host `cinode-01`. A finished change stays a draft PR with local targeted test results. Whoever lands it joins the finished PRs into one `bundle/<date>-<n>` branch, reads every diff and opens one ready PR; only that PR runs CI. One open bundle per repository, closed to additions once its CI starts. Do not start wide test runs on `cinode-01` for a single change. An urgent defect may go as a bundle of one. The merge still needs the bundle's checks green on the exact head.
 - R2/R3 changes require a draft PR, independent exact-head clearance and required checks before landing. No direct pushes or self-merges. Keep binding repository protections and secret rejection in force. Missing, skipped, failed or timed-out required evidence does not clear a gate.
 - Keep the `rebusz` Actions budget at **$3/month with the hard stop ON**. Portable private jobs need fresh account-wide quota admission for included hosted runners. Unknown, stale or near-limit quota routes locally. Host-affine/pinned jobs stay local. Public/untrusted jobs stay off the trusted workstation. Verify route, required checks and runner evidence before push, ready or rerun. See `D:/dotclaude/dotclaude-ecosystem/agent-rules/refs/self-hosted-ci-only.md`.

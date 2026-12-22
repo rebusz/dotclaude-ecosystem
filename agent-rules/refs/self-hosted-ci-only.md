@@ -75,7 +75,7 @@ be reconciled before any replacement run.
 
 Retain before/after workflow states and IDs. Re-enable previously paused
 workflows only after their routes and compatible environments are validated.
-Keep implementation PRs draft and batch pushes. Do not remove branch protection,
+Keep implementation PRs draft and run CI once per `bundle/*` PR (operator 2026-12-22, `agent-rules/core.md`). Do not remove branch protection,
 rename away a required failure, or treat a skipped check as a passing test.
 Completion needs real successful exact-head jobs with job URL, runner identity,
 OS, conclusion and test evidence for the hosted and applicable local routes.
