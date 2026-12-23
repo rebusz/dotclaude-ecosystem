@@ -17,11 +17,14 @@ name: CI
 # One run per bundle (operator 2026-12-22): a PR is tested only when it is ready and its
 # branch is `bundle/*`, which joins many finished PRs. A single-change PR stays a draft with
 # local test results; its skipped checks are not green, so it is not merged on its own.
+# The merge of a green bundle is not tested a second time: its merge commit names the
+# `bundle/*` branch or its title starts with `bundle `. Every other push still is.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -36,7 +39,10 @@ concurrency:
 jobs:
   suite:
     if: >-
-      github.event_name == 'push' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+       !startsWith(github.event.head_commit.message, 'bundle ') &&
+       !contains(github.event.head_commit.message, 'from rebusz/bundle/')) ||
       (startsWith(github.head_ref, 'bundle/') &&
        github.event.pull_request.draft == false &&
        github.event.pull_request.head.repo.full_name == github.repository)
