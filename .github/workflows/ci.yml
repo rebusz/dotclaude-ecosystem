@@ -22,8 +22,10 @@ name: CI
 # this repository whose exact head passed `suite` and has the same tree as main now. The PR run
 # tests the bundle joined with main, so the bundle must also contain the main it was merged onto;
 # otherwise the tested tree was a different one. Anything else, including an API error, is tested.
+# Only PRs into main run here, so a green `suite` never comes from a join with another branch.
 on:
   pull_request:
+    branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
