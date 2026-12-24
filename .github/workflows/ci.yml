@@ -17,11 +17,19 @@ name: CI
 # One run per bundle (operator 2026-12-22): a PR is tested only when it is ready and its
 # branch is `bundle/*`, which joins many finished PRs. A single-change PR stays a draft with
 # local test results; its skipped checks are not green, so it is not merged on its own.
+# The merge of a green bundle is not tested a second time. `merged-bundle` asks GitHub for the
+# evidence and never trusts the commit message: the push must be the merge of a `bundle/*` PR of
+# this repository whose exact head passed `suite` and has the same tree as main now. The PR run
+# tests the bundle joined with main, so the bundle must also contain the main it was merged onto;
+# otherwise the tested tree was a different one. Anything else, including an API error, is tested.
+# Only PRs into main run here, so a green `suite` never comes from a join with another branch.
 on:
   pull_request:
+    branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -34,12 +42,58 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  merged-bundle:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    outputs:
+      tested: ${{ steps.evidence.outputs.tested }}
+    steps:
+      - name: Look for a green bundle with the same tree
+        id: evidence
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -uo pipefail
+          tested=false
+          head=$(gh api "repos/$REPO/commits/$SHA/pulls" --jq '
+            [.[] | select(.merged_at != null and .merge_commit_sha == env.SHA
+              and .base.ref == "main" and (.head.ref | startswith("bundle/"))
+              and .head.repo.full_name == env.REPO)][0].head.sha // ""') || head=""
+          if [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then
+            suite=$(gh api "repos/$REPO/commits/$head/check-runs?check_name=suite&filter=all&per_page=100" --jq '
+              [.check_runs[] | select(.app.slug == "github-actions" and .conclusion != "skipped")]
+              | sort_by(.started_at) | last | .conclusion // ""') || suite=""
+            main_tree=$(gh api "repos/$REPO/git/commits/$SHA" --jq .tree.sha) || main_tree=""
+            head_tree=$(gh api "repos/$REPO/git/commits/$head" --jq .tree.sha) || head_tree=""
+            before=$(gh api "repos/$REPO/git/commits/$SHA" --jq '.parents[0].sha // ""') || before=""
+            behind=unknown
+            if [[ "$before" =~ ^[0-9a-f]{40}$ ]]; then
+              behind=$(gh api "repos/$REPO/compare/$before...$head" --jq .behind_by) || behind=unknown
+            fi
+            echo "bundle head $head: suite=$suite main_tree=$main_tree head_tree=$head_tree behind=$behind"
+            if [[ "$suite" == success && "$behind" == 0 && "$main_tree" =~ ^[0-9a-f]{40}$ && "$main_tree" == "$head_tree" ]]; then
+              tested=true
+            fi
+          fi
+          echo "tested=$tested" | tee -a "$GITHUB_OUTPUT"
+
   suite:
+    needs: merged-bundle
     if: >-
-      github.event_name == 'push' ||
-      (startsWith(github.head_ref, 'bundle/') &&
-       github.event.pull_request.draft == false &&
-       github.event.pull_request.head.repo.full_name == github.repository)
+      !cancelled() &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event_name == 'push' && needs.merged-bundle.outputs.tested != 'true') ||
+       (startsWith(github.head_ref, 'bundle/') &&
+        github.event.pull_request.draft == false &&
+        github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: windows-latest
     timeout-minutes: 30
     steps:

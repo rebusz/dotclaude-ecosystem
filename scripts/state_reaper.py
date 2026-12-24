@@ -46,7 +46,6 @@ OWNED_PREFIXES = (
 class _Candidate:
     priority_timestamp: float
     name: str
-    modified_timestamp: float
     path: Path
 
 
@@ -250,7 +249,6 @@ def _candidate_window(
             candidate = _Candidate(
                 priority_timestamp=verdict_created.timestamp(),
                 name=entry.name,
-                modified_timestamp=modified_timestamp,
                 path=path,
             )
             eligible_count += 1
@@ -340,8 +338,6 @@ def reap_state(
     and deletion phase; the caller separately bounds the full hook wall time.
     """
 
-    started = time.perf_counter()
-    deadline = started + max(0.001, time_budget_s)
     current = now or datetime.now(UTC)
     if current.tzinfo is None:
         current = current.replace(tzinfo=UTC)
@@ -376,6 +372,9 @@ def reap_state(
         summary["errors"] = 1
         return summary
 
+    # Start the clock after the scan. Its cost grows with the backlog, so charging
+    # it here left one deletion per run and the backlog could only grow.
+    deadline = time.perf_counter() + max(0.001, time_budget_s)
     binding_liveness: dict[str, bool] = {}
     last_scanned: _Candidate | None = None
     for candidate in entries:
@@ -387,10 +386,22 @@ def reap_state(
             break
         summary["scanned"] = int(summary["scanned"]) + 1
         last_scanned = candidate
-        modified_timestamp = candidate.modified_timestamp
         path = candidate.path
         session_id = _session_id(path.name)
         if session_id is None:
+            continue
+        # The scan can take seconds; a session may have rewritten its file since.
+        try:
+            modified_timestamp = path.stat(follow_symlinks=False).st_mtime
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            summary["errors"] = int(summary["errors"]) + 1
+            append_hook_error(
+                "REAPER_STAT_FAILED",
+                f"{path.name}:{type(exc).__name__}",
+                state_dir=state_dir,
+            )
             continue
         if session_id not in live:
             is_fresh = binding_liveness.get(session_id)
