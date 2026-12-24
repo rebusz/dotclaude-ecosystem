@@ -40,6 +40,7 @@ VERDICT_SCHEMA = "session.verdict.v1"
 MAX_VERDICT_BYTES = 64 * 1024
 MAX_TRANSCRIPT_SCAN_BYTES = 4 * 1024 * 1024
 SESSION_END_WORK_DEADLINE_S = 1.2
+_GIT_CALL_TIMEOUT_S = 0.5
 VERDICT_VALUES = {"NO-OP", "ARCHIVE-OK", "HANDOFF", "CHECKPOINT", "UNKNOWN"}
 _MAX_PENDING_RESULTS = 400
 _VERDICT_LOCK_TIMEOUT_S = 0.2
@@ -505,7 +506,7 @@ def _git(
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=min(0.5, remaining),
+            timeout=min(_GIT_CALL_TIMEOUT_S, remaining),
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:

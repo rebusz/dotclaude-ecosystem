@@ -213,6 +213,13 @@ class TestVerdictRules(unittest.TestCase):
 
 
 class TestTranscriptAttribution(unittest.TestCase):
+    def setUp(self) -> None:
+        # These tests check attribution, not speed: the hook's 0.5 s cap per Git
+        # call would make them fail on a busy workstation.
+        patcher = mock.patch.object(lifecycle, "_GIT_CALL_TIMEOUT_S", 30.0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_malformed_codex_write_record_marks_scan_incomplete(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "repo"
@@ -414,7 +421,7 @@ class TestTranscriptAttribution(unittest.TestCase):
                 plan=_plan(start_sha=base),
                 transcript_path=transcript,
                 state_dir=Path(tmp) / "state",
-                deadline_s=3.0,
+                deadline_s=60.0,
             )
 
             self.assertTrue(evidence.git_ok)
@@ -465,7 +472,7 @@ class TestTranscriptAttribution(unittest.TestCase):
                 plan=_plan(start_sha=base),
                 transcript_path=transcript,
                 state_dir=Path(tmp) / "state",
-                deadline_s=5.0,
+                deadline_s=60.0,
             )
 
             self.assertTrue(evidence.git_ok)
