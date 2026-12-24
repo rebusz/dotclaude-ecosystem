@@ -61,6 +61,19 @@ def _context(output: dict[str, object]) -> str:
     return value
 
 
+def _session_start_timeout_s() -> float:
+    """Return the SessionStart limit that the installed hook runs under."""
+
+    manifest = json.loads(
+        (_SCRIPTS.parent / "templates" / "hooks.manifest.json").read_text(encoding="utf-8")
+    )
+    return next(
+        float(hook["timeout"])
+        for hook in manifest["entries"]
+        if hook["event"] == "SessionStart" and hook["script"] == "session_router.py"
+    )
+
+
 class TestSessionRouter(unittest.TestCase):
     def test_registered_startup_creates_scaffold_and_full_bounded_context(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -539,6 +552,9 @@ class TestSessionRouter(unittest.TestCase):
                 }
             )
 
+            # Python and git start-up is part of this run, so a busy machine can exceed the
+            # in-process ceiling. The limit that matters here is the one Claude Code enforces.
+            limit_s = _session_start_timeout_s()
             started = time.perf_counter()
             result = subprocess.run(
                 [sys.executable, str(_SCRIPTS / "session_router.py")],
@@ -547,7 +563,7 @@ class TestSessionRouter(unittest.TestCase):
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=router.GENEROUS_WALL_TIME_CEILING_S,
+                timeout=limit_s,
                 check=False,
                 env=environment,
             )
@@ -555,7 +571,7 @@ class TestSessionRouter(unittest.TestCase):
 
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("hookSpecificOutput", json.loads(result.stdout))
-            self.assertLess(elapsed, router.GENEROUS_WALL_TIME_CEILING_S)
+            self.assertLess(elapsed, limit_s)
             self.assertLess(len(list(state_dir.glob("turn_counter_old-*"))), 200)
 
     def test_invalid_event_fails_open_and_logs(self):
