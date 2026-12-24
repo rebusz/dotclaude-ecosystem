@@ -19,8 +19,9 @@ name: CI
 # local test results; its skipped checks are not green, so it is not merged on its own.
 # The merge of a green bundle is not tested a second time. `merged-bundle` asks GitHub for the
 # evidence and never trusts the commit message: the push must be the merge of a `bundle/*` PR of
-# this repository whose exact head passed `suite` and has the same tree as main now. Anything
-# else, including an API error, is tested.
+# this repository whose exact head passed `suite` and has the same tree as main now. The PR run
+# tests the bundle joined with main, so the bundle must also contain the main it was merged onto;
+# otherwise the tested tree was a different one. Anything else, including an API error, is tested.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -70,8 +71,13 @@ jobs:
               | sort_by(.started_at) | last | .conclusion // ""') || suite=""
             main_tree=$(gh api "repos/$REPO/git/commits/$SHA" --jq .tree.sha) || main_tree=""
             head_tree=$(gh api "repos/$REPO/git/commits/$head" --jq .tree.sha) || head_tree=""
-            echo "bundle head $head: suite=$suite main_tree=$main_tree head_tree=$head_tree"
-            if [[ "$suite" == success && "$main_tree" =~ ^[0-9a-f]{40}$ && "$main_tree" == "$head_tree" ]]; then
+            before=$(gh api "repos/$REPO/git/commits/$SHA" --jq '.parents[0].sha // ""') || before=""
+            behind=unknown
+            if [[ "$before" =~ ^[0-9a-f]{40}$ ]]; then
+              behind=$(gh api "repos/$REPO/compare/$before...$head" --jq .behind_by) || behind=unknown
+            fi
+            echo "bundle head $head: suite=$suite main_tree=$main_tree head_tree=$head_tree behind=$behind"
+            if [[ "$suite" == success && "$behind" == 0 && "$main_tree" =~ ^[0-9a-f]{40}$ && "$main_tree" == "$head_tree" ]]; then
               tested=true
             fi
           fi

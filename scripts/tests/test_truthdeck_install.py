@@ -50,7 +50,8 @@ class InstallerTests(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             with self.subTest(workflow=path.name):
                 routes = [line.strip() for line in text.splitlines() if line.lstrip().startswith("runs-on:")]
-                self.assertEqual(routes, ["runs-on: windows-latest"])
+                # The small evidence job, then the suite: both are free standard hosted labels.
+                self.assertEqual(routes, ["runs-on: ubuntu-latest", "runs-on: windows-latest"])
                 self.assertNotIn("self-hosted", text)
                 self.assertIn("contents: read", text)
                 self.assertIn("persist-credentials: false", text)

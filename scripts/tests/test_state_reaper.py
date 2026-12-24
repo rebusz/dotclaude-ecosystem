@@ -350,6 +350,35 @@ class TestStateReaper(unittest.TestCase):
             self.assertFalse(summary["time_budget_hit"])
             self.assertEqual(summary["deleted"], 50)
 
+    def test_file_rewritten_after_the_scan_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("resumed", "dead"):
+                path = root / f"turn_counter_{name}"
+                path.write_text("1", encoding="utf-8")
+                _old(path, days=30)
+            real_scan = reaper._candidate_window
+
+            def scan_then_resume(*args, **kwargs):
+                result = real_scan(*args, **kwargs)
+                resumed = root / "turn_counter_resumed"
+                resumed.write_text("2", encoding="utf-8")
+                os.utime(resumed, (NOW.timestamp(), NOW.timestamp()))
+                return result
+
+            with mock.patch.object(reaper, "_candidate_window", side_effect=scan_then_resume):
+                summary = reaper.reap_state(
+                    state_dir=root,
+                    current_session_id="current",
+                    live_session_ids=set(),
+                    now=NOW,
+                    time_budget_s=5.0,
+                )
+
+            self.assertEqual(summary["deleted"], 1)
+            self.assertEqual((root / "turn_counter_resumed").read_text(encoding="utf-8"), "2")
+            self.assertFalse((root / "turn_counter_dead").exists())
+
     def test_global_oldest_selection_finds_hard_expired_verdict_beyond_prefix(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
