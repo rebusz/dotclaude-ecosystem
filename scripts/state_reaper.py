@@ -340,8 +340,6 @@ def reap_state(
     and deletion phase; the caller separately bounds the full hook wall time.
     """
 
-    started = time.perf_counter()
-    deadline = started + max(0.001, time_budget_s)
     current = now or datetime.now(UTC)
     if current.tzinfo is None:
         current = current.replace(tzinfo=UTC)
@@ -376,6 +374,9 @@ def reap_state(
         summary["errors"] = 1
         return summary
 
+    # Start the clock after the scan. Its cost grows with the backlog, so charging
+    # it here left one deletion per run and the backlog could only grow.
+    deadline = time.perf_counter() + max(0.001, time_budget_s)
     binding_liveness: dict[str, bool] = {}
     last_scanned: _Candidate | None = None
     for candidate in entries:
