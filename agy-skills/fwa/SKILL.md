@@ -115,10 +115,17 @@ Two rounds per slice. After that, walk the chain — do not retry a third time.
 
 ## Step 5 — land
 
-Branch → validate → commit → push → **draft** PR → review gate → mark ready once
-→ squash-merge → fast-forward the operator checkout. Keep the PR draft while
-work moves: a self-hosted runner is capacity-one and shares the box with a live
-trading stack, so batch pushes instead of triggering CI on every one.
+Validate, commit, push a draft PR and clear independent review.
+Follow the current repository rules and the GitHub protections in
+`D:/dotclaude/dotclaude-ecosystem/agent-rules/core.md`. Keep changes in draft
+PRs with targeted results. Only a ready bundle runs full CI. No direct push
+for R2/R3. External workers never merge or mark PRs ready.
+Self-merge is forbidden by default. Only the Tsignal 5.0 master on shared
+`rebusz` may use the exception with explicit operator GO naming the PRs,
+independent clearance of each exact PR head SHA, all required checks passing
+and green bundle CI on the exact bundle head SHA. This includes R0/R1.
+Revalidate changed heads. No standing consent, self-review or bypass.
+Verify the merged tree and fast-forward the operator checkout when authorized.
 
 Never direct-push to `main` for anything touching contracts, persistence or the
 order path. If the repo's primary checkout is on its default branch, work in a

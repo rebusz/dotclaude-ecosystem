@@ -108,7 +108,7 @@ dispatch, state in one line:
 
 `<task> -> <provider> / <requested model> / <requested effort> because <reason>`
 
-Use fresh supervisor readback to decide whether a lane is busy. Do not infer
+Use current capacity and ownership evidence to decide whether a lane is busy. Do not infer
 load from an open browser tab, a stale artifact, or a configured provider name.
 
 For the gpt lane, `DISPATCHERS.md` §8 measured that **"Pro" is a model, a
@@ -174,10 +174,17 @@ you wrote the code, you are not its only approver.**
 
 ## Land
 
-Branch → validate → commit → push → **draft** PR → review gate → mark ready
-once → squash-merge → fast-forward the operator checkout. Keep the PR draft
-while work moves: a self-hosted runner is capacity-one and shares the box with
-a live trading stack, so batch pushes instead of triggering CI on each one.
+Validate, commit, push a draft PR and clear independent review.
+Follow the current repository rules and the GitHub protections in
+`D:/dotclaude/dotclaude-ecosystem/agent-rules/core.md`. Keep changes in draft
+PRs with targeted results. Only a ready bundle runs full CI. No direct push
+for R2/R3. External workers never merge or mark PRs ready.
+Self-merge is forbidden by default. Only the Tsignal 5.0 master on shared
+`rebusz` may use the exception with explicit operator GO naming the PRs,
+independent clearance of each exact PR head SHA, all required checks passing
+and green bundle CI on the exact bundle head SHA. This includes R0/R1.
+Revalidate changed heads. No standing consent, self-review or bypass.
+Verify the merged tree and fast-forward the operator checkout when authorized.
 
 Never direct-push to `main` for anything touching contracts, persistence or the
 order path.
