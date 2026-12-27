@@ -19,7 +19,8 @@ emergency-off. Direct-push is exactly how a broken R3 change reaches live practi
 1. **Landing flow (R2/R3).** R2/R3 = order path, broker submit/arming, runtime execution,
    persistence contracts, live-decision state. These land: branch off `origin/main` -> implement
    scope only -> real tests -> **draft PR** (`gh pr create --draft`) -> notify for exact-head
-   review -> fix SHIP-BLOCKING findings -> `gh pr ready` -> squash-merge -> fast-forward the
+   review -> fix SHIP-BLOCKING findings -> recheck the corrected SHA -> ready bundle PR ->
+   green bundle CI and required checks on its exact head -> authorized merge -> fast-forward the
    operator's main checkout. **Never `git push` to `main` for R2/R3.**
    Self-merge is forbidden by default. The sole exception is Tsignal 5.0, where only the master using the shared `rebusz` account may self-merge with explicit operator GO naming the PRs to merge. Before merging to `main`, require independent clearance of each exact PR head SHA, all required checks passing and green bundle CI on the exact bundle head SHA. Revalidate after any head change. No standing consent or bypass of repository protections.
    Direct-push is allowed ONLY for R0 docs / CI-ignored paths (`design/**`, `*.md`).

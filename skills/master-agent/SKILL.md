@@ -69,8 +69,19 @@ recorded escalation reason), Antigravity
 `gemini-4-hydrogen-high` (Gemini CDP `gemini-4-neon` fallback), and Perplexity GLM 5.3/Kimi 3/Grok 4.6/Sonnet 5/GPT
 Terra. Claude CLI, Codex CLI, standalone GLM CLI, and nested CLI tournament
 synthesis are excluded. The selected command owns the entire
-lifecycle through exact-head `review`, in-scope fixes, PR-ready, CI, merge, and
-checkout synchronization. There is no separate closeout command.
+lifecycle through exact-head `review`, in-scope fixes, draft PR, bundle CI and authorized landing.
+Standing GO does not grant self-merge authority.
+
+Follow the current repository rules and the GitHub protections in
+`D:/dotclaude/dotclaude-ecosystem/agent-rules/core.md`. Keep changes in draft
+PRs with targeted results. Only a ready bundle runs full CI. No direct push
+for R2/R3. External workers never merge or mark PRs ready.
+Self-merge is forbidden by default. Only the Tsignal 5.0 master on shared
+`rebusz` may use the exception with explicit operator GO naming the PRs,
+independent clearance of each exact PR head SHA, all required checks passing
+and green bundle CI on the exact bundle head SHA. This includes R0/R1.
+Revalidate changed heads. No standing consent, self-review or bypass.
+Verify the merged tree and fast-forward the operator checkout when authorized.
 
 The unified `fuse.py` Python runner is an internal stage, not a public workflow
 entrypoint. `--mode free|paid` selects the basket; model presets, lane selection,

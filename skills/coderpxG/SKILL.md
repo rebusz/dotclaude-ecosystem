@@ -1,32 +1,32 @@
 ---
 name: coderpxg
-description: Conserve local Codex tokens by assigning implementation and independent review to Perplexity CDP and ChatGPT CDP. Astra authors the plan and key decisions; Codex owns local files, tests and Git. Handles /coderpxG, /coderpxg and model-team compatibility.
+description: Coordinate explicitly requested CoderPX work, verify implementation and independent review evidence, and retain local custody.
+
 ---
 
-# CoderPX G v1 — subscription CDP work, local execution
+# CoderPX G
 
-For Antigravity assignments, use [AGY model selection](references/agy.md) for the model and effort.
+Use this workflow only when selected. Follow current task permissions,
+repository rules and `D:/dotclaude/dotclaude-ecosystem/agent-rules/core.md`.
+Choose authorized capabilities for this task. No fixed provider order or
+automatic delegation. Preserve manual-only routes, pauses, active owners,
+shared source limits and uncertain attempts. Verify identity, entitlement,
+capacity and actual model before use. Report quota hits to the operator.
+CDP requires operator-started, signed-in Chrome. Gemini CDP excludes the
+protected operator account and Carbon. Never rotate accounts automatically.
+Never send confidential sources, secrets, account data or global instructions
+to OpenRouter. No automatic retries or replacement of uncertain submissions.
 
-The operator's objective is efficient local token use. Astra writes the plan
-and resolves the most important architectural, scope and conflicting-evidence
-decisions. Delegate substantive implementation and review to Perplexity CDP
-and ChatGPT CDP as far as available capability and task boundaries permit.
-Codex is the local runtime, not a synonym for Astra: it prepares file context,
-applies returned changes, runs tests, collects evidence and owns Git/landing.
-Luna may serve this bounded local work through the verified worker contract.
-
-This is candidate policy. Changed roles and receipts activate only with the
-coordinated migration; existing assignments retain their recorded contracts.
-Do not impersonate native Astra with a legacy local/G/Luna receipt.
+Keep existing assignment contracts, receipts and original identities. Never impersonate another model.
 
 ## Idea to one full workflow
 
 Accept an idea, task or exact plan path. Inspect intent files and the plan
-index, reuse a relevant plan, or let Astra author the R1/R2/R3 plan with scope,
+index, reuse a relevant plan, or prepare the R1/R2/R3 plan with scope,
 risk, acceptance and assignments. R0 needs a plan only when requested or
 required by the repository. Never choose a plan merely because it is newest.
 
-For R1/R2/R3 full-workflow requests, pass the exact plan to /fwf and follow
+For R1/R2/R3 full-workflow requests, when /fwf is selected, pass the exact plan to
 [the full workflow](../../commands/fwf.md); preserve /fwp when
 selected. A plan-writing-only request stops after writing the plan; run only
 reviews included in the request, without automatically launching the full
@@ -39,7 +39,7 @@ second cycle. /fwa consumes the existing approved plan/assignments.
 
 Read the active D:/APPS/_shared/coderpx/DISPATCHERS.md and the provider's actual
 adapter contract before dispatch. D:/APPS/_shared/coderpx/README.md describes
-the Perplexity lane; it is not the ChatGPT driver specification. Use verified
+the Perplexity lane; it is not the ChatGPT driver specification. For those adapters use verified
 chrome_ppl and chrome_gpt routes and existing stamps, limits and Conductor.
 Do not use these design instructions as an invented driver interface.
 
@@ -50,39 +50,45 @@ If evaluating the optional GCP Vertex AI authoring route, see [vertex-ai.md](ref
    commands and return format (complete files or an applicable patch). Use
    existing packet renderers and secret rejection. Browser models have no
    local filesystem access; missing context must come from Codex, not guesses.
-2. Assign code generation to an available approved CDP producer. Follow the
-   active resolver's ordering and prove actual model/effort. Coupled files can
-   be one coherent packet; having them in Astra's context is not a reason for
-   Astra to write the implementation. Never copy credentials or irrelevant
-   full history; sufficient source context matters more than a tiny packet.
+2. Use an approved producer with suitable access. Preserve role constraints
+   and verify actual model and effort. Never copy credentials or irrelevant
+   history into a packet.
+
 3. Codex retains the response and manifest, checks paths/base, applies the
    authorized result in its owned worktree and runs actual local validation.
    Return only relevant failures and changed context in a bounded delta round.
    Remote claims of test success do not prove local tests ran.
 4. Send the actual resulting diff, exact HEAD, relevant contracts and local
-   checks to an independent CDP reviewer. Prefer the other provider, but
-   verify model identity as well: changing providers alone is not independence.
+   checks to an independent qualified reviewer. Verify identity.
+   Changing providers alone cannot establish independence.
+
    Preserve the full workflow's configured required review panel, without
    duplicating a gate already satisfied for that exact head.
 5. Codex applies justified fixes, validates, records authorship and completes
-   authorized Git/PR/CI/merge steps. Astra resolves material disputed findings;
-   it does not routinely rewrite patches or repeat external review itself.
+   authorized Git/PR/CI/merge steps. Escalate disputed findings with evidence.
+
+Follow the current repository rules and the GitHub protections in
+`D:/dotclaude/dotclaude-ecosystem/agent-rules/core.md`. Keep changes in draft
+PRs with targeted results. Only a ready bundle runs full CI. No direct push
+for R2/R3. External workers never merge or mark PRs ready.
+Self-merge is forbidden by default. Only the Tsignal 5.0 master on shared
+`rebusz` may use the exception with explicit operator GO naming the PRs,
+independent clearance of each exact PR head SHA, all required checks passing
+and green bundle CI on the exact bundle head SHA. This includes R0/R1.
+Revalidate changed heads. No standing consent, self-review or bypass.
+Verify the merged tree and fast-forward the operator checkout when authorized.
 
 ## Token discipline and local workers
 
-Read [workers.md](references/workers.md) for optional Luna and escalation.
-Astra stays out of routine implementation, test iteration and patch rewriting.
+Use [workers.md](references/workers.md) for applicable worker safeguards.
+
 Reuse task/attempt state and bounded packets; summarize tool output and retain
 full artifacts on disk. Record actual dispatches and observable local usage;
 do not promise savings or infer per-model costs from aggregate quota.
 
-No automatic native-Astra coding fallback when CDP is unavailable or capped.
-Keep the failed lane visible; use another already authorized route only when
-the active contract permits it and the prior submission is unambiguous.
-Otherwise finish independent local preparation and report the precise blocker.
-Astra decides a material recovery question; direct substantive Astra coding
-requires an explicit operator exception. Mechanical local application is not
-such an exception. Never launch nested Codex CLI to fake independent review.
+Do not automatically switch to coding after a dispatch failure. Preserve
+the failed attempt and use only authorized alternatives after confirmed
+terminal evidence. Never launch nested Codex CLI to fake independent review.
 
 SUBMIT_UNCONFIRMED stops automatic retry and chain fallback. Reconcile a late
 reply only with the same attempt, packet and verified identity through the
