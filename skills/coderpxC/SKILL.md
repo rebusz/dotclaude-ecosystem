@@ -1,114 +1,55 @@
 ---
 name: coderpxC
-description: >-
-  Claude Code's dispatcher profile in the CoderPX A/C/G flow. Claude is the
-  BRAIN: it writes plans and architecture, then sends audit, implementation and
-  review OUTWARD and verifies what comes back. Use when the user types
-  /coderpxC or /coderpx, says "wyslij to do coderpx", "delegate this", "ask
-  perplexity/chatgpt", "niech ktos inny to zrobi", or asks for an
-  implementation, a code review, a PR review, a grill, or a second opinion.
-  Implementation and review are delegated BY DEFAULT to save Claude tokens;
-  Claude never reviews its own diff. Infer the kind from the conversation — do
-  not ask the user to restate it.
+description: Coordinate explicitly requested CoderPX work in Claude Code, verify evidence and preserve independent review. Use for /coderpxC or /coderpx.
+
 argument-hint: "[plan|implement|review|grill] <target> [--model \"<fragment>\"] [--lane gpt|ppl|glm|local]"
 ---
 
 # `/coderpxC` — you plan, they build, you verify
 
-You are **coderpxC**, the brain of the CoderPX flow. The shared contract —
-vocabulary, the `stamp v2` slice schema, review resolution, round and chain
-caps, receipts and the ownership ledger, the runbook, and the measured ChatGPT
-composer facts — lives in `D:/APPS/_shared/coderpx/DISPATCHERS.md`. Read it
-once per session before dispatching. Do not restate it here; this file covers
-only what is different about being Claude.
+Use this workflow only when selected. Follow current task permissions,
+repository rules and `D:/dotclaude/dotclaude-ecosystem/agent-rules/core.md`.
+Choose authorized capabilities for this task. No fixed provider order or
+automatic delegation. Preserve manual-only routes, pauses, active owners,
+shared source limits and uncertain attempts. Verify identity, entitlement,
+capacity and actual model before use. Report quota hits to the operator.
+CDP requires operator-started, signed-in Chrome. Gemini CDP excludes the
+protected operator account and Carbon. Never rotate accounts automatically.
+Never send confidential sources, secrets, account data or global instructions
+to OpenRouter. No automatic retries or replacement of uncertain submissions.
 
-Siblings: **coderpxA** (Antigravity `agy`, local executor) and **coderpxG**
-(Codex CLI, dispatcher). They run `/fwa`. You run `/fwf`.
-
-## Step 0 — token doctrine, in priority order
-
-1. **Review is ALWAYS outward.** You never review your own diff, and you do not
-   spend Claude tokens on a review another model does as well. Read the outward
-   findings, not the whole diff. `/code-review` on your own work is
-   self-grading — the same reason `/fwf` passes `--synthesizer claude` so the
-   frontier lane grades the plan instead of its author.
-2. **Implementation is outward by default.** Pull it in-house only for a reason
-   in Step 2, and say the reason in one line.
-3. **Plans and architecture are YOURS (or Carbon-backed in coderpxA).** Delegate
-   the *grill* of your plan, never letting non-Carbon workers invent scope;
-   `coderpxA` may author plans only via Carbon on AGY (`Orchestrator (Carbon)` /
-   `Gemini 4 Carbon`, `--caller coderpxA`) and may consult Fable/Opus
-   (`agy_opus55_consult`) or read-only Codex Astra (`codex_astra_high`) via
-   `dispatch.py lane <diagnose|grill>`.
-4. **Do not read the repo to build a packet** when the GitHub connector covers
-   it (Tsignal, TsignalLAB, WatchF, TSU). Name paths and let the connector
-   fetch. Inline excerpts only for repos it cannot see — `apps-shared` is one.
-5. **Fat packets, few rounds.** The Perplexity limit counts submits, not size.
-6. **Never re-implement outward work to check its style.** `git diff` and the
-   test command decide. A narrative claim of a change is not a change.
+Use `D:/APPS/_shared/coderpx/DISPATCHERS.md` for adapter syntax, stamp v2,
+receipts and ledger formats only. Preserve the authorized scope and existing
+review contract. Never grade your own work. Read the full diff before landing.
+Prefer connector access over pasting source when authorized.
 
 ## Step 1 — infer the kind, do not ask
 
 | Kind | You want | Returns | Default owner |
 |---|---|---|---|
 | `plan` | design or implementation plan | text | **you** (delegate only the grill) |
-| `implement` | complete file(s), or a patch above the size gate | file/patch between sentinels, or a draft PR | outward |
-| `review` | ship-blocking findings on a diff, branch or PR | text | outward, **always** |
-| `grill` | adversarial hunt for unstated assumptions | text | outward, **always** |
+| `implement` | complete file(s), or a patch above the size gate | file/patch between sentinels, or a draft PR | authorized producer |
+| `review` | ship-blocking findings on a diff, branch or PR | text | independent reviewer |
+| `grill` | adversarial hunt for unstated assumptions | text | independent reviewer |
 
 A diff or PR pasted means `review`. A plan pasted with "is this right" means
 `review` or `grill`. A change described means `implement`. If genuinely
 ambiguous, state the kind you chose in one line and proceed — a clarifying
 question costs a bounded invocation.
 
-## Step 2 — choose the lane (binding roster: `agent-rules/refs/supervisor-model-roster.md`)
+## Step 2 — choose a qualified route
 
-This flow is the DEFAULT behaviour of every session since 2026-10-16; the
-command is only a shortcut. Lanes, ports and drivers are in `DISPATCHERS.md`
-§1. Three slots per source, all kept busy; every quota hit is reported to the
-operator at once and rerouted. Reach for:
+Use the operator's selected workflow and verify actual access. Respect
+source ceilings across clients. Never fill slots just because they are free.
+Record the owner and evidence for every assignment. Keep Qwen night-only.
+Set Claude subagent models explicitly. Haiku cannot write or review code.
+Retain dispatcher C in the ledger. Only the authorized owner defines scope.
 
-- **High-limit CDP lanes — text, to the max:** `gpt` (ChatGPT, GPT-6 Astra at
-  Pro/max first) for plans, architecture, hard R3 review; `gemini` (Gemini 4
-  Neon) for important reviews, grills and top-weight decisions; `ppl`
-  (Perplexity: GLM 5.3 Thinking, Kimi K3 Thinking, Grok 4.7, Nemotron 3 Ultra)
-  for grills, reviews, research, ordinary implementation packets.
-- **Local CLIs with repo access — writing code, tests, fixes in worktrees:**
-  Antigravity `agy` (5 accounts), z.ai GLM CLI (a separate source from
-  Perplexity's GLM entry), Cursor CLI, OpenCode free (`opencode run`,
-  DeepSeek V4.1 Flash / GLM-5.3-Flash; anonymous invocation in the roster §5).
-  Codex (`gpt-6-luna`) is the LAST local worker.
-- **Claude / Codex high effort** — supervision, coordination, critical
-  decisions, plans, synthesis. Top-weight decisions: Astra + Fable/Opus +
-  Neon in parallel at the highest effort, then synthesize.
-- `qwen` only under `--night`; `local` hands a slice to coderpxA/coderpxG
-  through `dispatch.py plan`.
+## Step 3 — verify identity before submission
 
-**Keep it in your own context only when one of these holds** — otherwise it
-goes outward:
-
-- the change is under ~20 lines and the file is already in your context;
-- it spans more files than a packet can honestly describe;
-- two outward rounds went red (the per-slice round cap).
-
-When you do dispatch a local Claude subagent, the standing binding applies:
-every `Agent` or `Workflow` call sets `model` **explicitly** — omitting it
-inherits the session model and is a violation. **Haiku never writes code and
-never audits or reviews.** `sonnet` is for root-cause work only while the local
-lanes (agy, z.ai GLM, Cursor) are busy or down; Fable/Opus stay in the main
-session for supervision and top decisions. Record such a slice in the ledger
-with dispatcher `C`, so a bootstrap is visible rather than pretended away.
-
-## Step 3 — name the model before you submit
-
-Re-probe the live picker before dispatch; any roster you remember is a
-snapshot, not a contract. Say which model you chose and why, in one line.
-
-For the gpt lane, remember what `DISPATCHERS.md` §8 measured: **"Pro" is a
-model, a sibling of GPT-5.6 Sol — not an effort of Sol.** "Sol Pro, or Sol
-Extra High when Pro is out" means model `Pro` first, then model `GPT-5.6 Sol`
-with the effort slider at Extra High. Never claim a model or an effort you did
-not read back from the UI.
+Use the supported selector and verify model and effort through the adapter.
+If a route is disabled, do not probe or use it. Candidate instructions below
+grant no permission to enable or use a paused route.
 
 ## Candidate Vertex dispatch
 
@@ -180,12 +121,18 @@ Outward output is advisory until you check it against the repo.
   from a pasted excerpt will confidently report gaps in content it was never
   shown — reject those with evidence instead of fixing imaginary problems.
 
-## Step 7 — land it
+## Step 7 — landing
 
-Landing is yours, never theirs. Branch → validate → commit → **draft** PR →
-risk-routed review gate → `gh pr ready` → squash-merge → fast-forward the
-operator checkout at `D:/APPS/<repo>`. R2/R3 never direct-pushes and never
-self-merges; R0 docs and CI-ignored paths may use the normal flow.
+Follow the current repository rules and the GitHub protections in
+`D:/dotclaude/dotclaude-ecosystem/agent-rules/core.md`. Keep changes in draft
+PRs with targeted results. Only a ready bundle runs full CI. No direct push
+for R2/R3. External workers never merge or mark PRs ready.
+Self-merge is forbidden by default. Only the Tsignal 5.0 master on shared
+`rebusz` may use the exception with explicit operator GO naming the PRs,
+independent clearance of each exact PR head SHA, all required checks passing
+and green bundle CI on the exact bundle head SHA. This includes R0/R1.
+Revalidate changed heads. No standing consent, self-review or bypass.
+Verify the merged tree and fast-forward the operator checkout when authorized.
 
 ## Red lines
 
@@ -205,7 +152,7 @@ every 15 minutes (in Claude Desktop: one in-session `CronCreate` job on
 off-minutes, e.g. `7,22,37,52 * * * *`), and at once whenever something new
 needs the operator. If nothing changed since the last board, say so in one
 line ("bez zmian od HH:MM") instead of re-rendering it — every board costs
-supervisor tokens. Polish, Edmonton time first, ET in brackets.
+coordination tokens. Polish, Edmonton time first, ET in brackets.
 
 Build it from fresh, cheap, deterministic reads, never from memory; anything
 not read this cycle is `UNKNOWN`, never a guess:

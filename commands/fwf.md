@@ -120,7 +120,7 @@ Full contract, defaults and refusals: `D:/APPS/_shared/coderpx/DISPATCHERS.md`.
 - R1 continues automatically.
 - R2/R3 requires one operator GO unless this invocation already carries a valid
   standing GO for the exact scope. It covers implementation, in-scope fixes,
-  exact-head review, PR, CI, merge, and checkout sync.
+  exact-head review, PR and CI. Standing GO never grants self-merge authority.
 
 It never covers broker submit/modify/cancel, real-money/Combine arming,
 production deploy, destructive action, or scope expansion.
@@ -167,8 +167,18 @@ not answer after its two rounds is walked down the chain, not retried.
 
 ## Stage 7 — land and report
 
-Complete branch -> validation -> commit -> draft PR -> Ready once -> CI -> merge
--> fast-forward operator checkout. Run `plan_context_updater.py` and report risk,
+Follow the current repository rules and the GitHub protections in
+`D:/dotclaude/dotclaude-ecosystem/agent-rules/core.md`. Keep changes in draft
+PRs with targeted results. Only a ready bundle runs full CI. No direct push
+for R2/R3. External workers never merge or mark PRs ready.
+Self-merge is forbidden by default. Only the Tsignal 5.0 master on shared
+`rebusz` may use the exception with explicit operator GO naming the PRs,
+independent clearance of each exact PR head SHA, all required checks passing
+and green bundle CI on the exact bundle head SHA. This includes R0/R1.
+Revalidate changed heads. No standing consent, self-review or bypass.
+Verify the merged tree and fast-forward the operator checkout when authorized.
+
+Run `plan_context_updater.py` and report risk,
 lane evidence, amendments, tests/exit codes, review, exact SHAs/PRs, and remaining gate.
 
 ## Invariants

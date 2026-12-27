@@ -268,6 +268,23 @@ class ExternalReviewWorkflowContractTests(unittest.TestCase):
                 with self.subTest(source=source, gate=gate):
                     self.assertIn(gate, text)
 
+    def test_landing_guidance_preserves_named_consent_and_independent_checks(self) -> None:
+        paths = (
+            "skills/coderpxC/SKILL.md", "skills/coderpxG/SKILL.md",
+            "skills/master-agent/SKILL.md", "agy-skills/coderpxA/SKILL.md",
+            "agy-skills/fwa/SKILL.md", "commands/fwf.md", "commands/fwp.md",
+        )
+        for rel in (*paths, "agent-rules/refs/token-budget-protocol.md"):
+            with self.subTest(source=rel):
+                text = " ".join((ROOT / rel).read_text(encoding="utf-8").split())
+                self.assertNotRegex(text.lower(), r"supervisor-model-roster|supervisor-contract|roster §0|rotation forced")
+                if rel in paths:
+                    self.assertNotRegex(text.lower(), r"never self-merge|never direct-pushes and never self-merge")
+                    for gate in ("Tsignal 5.0 master", "`rebusz`", "operator GO naming the PRs",
+                                 "independent clearance of each exact PR head SHA", "all required checks passing",
+                                 "green bundle CI on the exact bundle head SHA", "R0/R1"):
+                        self.assertIn(gate, text)
+
     def test_codex_overlay_has_no_workflow_or_model_routing(self) -> None:
         text = (ROOT / "agent-rules" / "overlays" / "codex-global.md").read_text(encoding="utf-8")
 
