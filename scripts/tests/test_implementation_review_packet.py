@@ -250,12 +250,23 @@ class ExternalReviewWorkflowContractTests(unittest.TestCase):
         text = (ROOT / "agent-rules" / "core.md").read_text(encoding="utf-8")
 
         for gate in ("draft PR", "independent exact-head clearance", "required checks",
-                     "No direct pushes or self-merges", "secret rejection", "$3/month"):
+                     "No direct pushes.", "Self-merge is forbidden by default.", "secret rejection", "$3/month"):
             with self.subTest(gate=gate):
                 self.assertIn(gate, text)
         for workflow in ("Review Workflow Routing", "/fwf", "/fwp", "/fw close", "`/audit`"):
             with self.subTest(workflow=workflow):
                 self.assertNotIn(workflow, text)
+
+    def test_shared_account_exception_is_limited_to_tsignal(self) -> None:
+        for source in ("core.md", "repos/tsignal-5.0/shared.md", "refs/delegated-execution-protocol.md"):
+            text = (ROOT / "agent-rules" / source).read_text(encoding="utf-8")
+            for gate in ("The sole exception is Tsignal 5.0, where only the master using the shared `rebusz` account",
+                         "explicit operator GO naming the PRs to merge",
+                         "independent clearance of each exact PR head SHA",
+                         "all required checks passing", "green bundle CI on the exact bundle head SHA",
+                         "Revalidate after any head change", "No standing consent or bypass"):
+                with self.subTest(source=source, gate=gate):
+                    self.assertIn(gate, text)
 
     def test_codex_overlay_has_no_workflow_or_model_routing(self) -> None:
         text = (ROOT / "agent-rules" / "overlays" / "codex-global.md").read_text(encoding="utf-8")
