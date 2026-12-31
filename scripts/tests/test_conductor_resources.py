@@ -283,6 +283,128 @@ def test_real_pytest_timeout_releases_capacity(manager: HostResourceManager, tmp
     assert manager.status()["active_units"] == 0
 
 
+_SPAWN_GRANDCHILD = (
+    "import pathlib, psutil, subprocess, sys, time\n"
+    "def test_leaves_grandchild():\n"
+    "    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])\n"
+    "    started = psutil.Process(child.pid).create_time()\n"
+    "    pathlib.Path({pid_file!r}).write_text(f'{{child.pid}} {{started!r}}')\n"
+    "    time.sleep({sleep})\n"
+)
+
+
+def _run_with_grandchild(manager: HostResourceManager, tmp_path: pathlib.Path, *, sleep: float, **kwargs):
+    pid_file = tmp_path / "grandchild.pid"
+    test_file = tmp_path / "test_grandchild_resource.py"
+    test_file.write_text(_SPAWN_GRANDCHILD.format(pid_file=str(pid_file), sleep=sleep), encoding="utf-8")
+    try:
+        return manager.run_bounded_pytest(
+            python_executable=sys.executable,
+            pytest_args=[str(test_file), "-q"],
+            cwd=tmp_path,
+            attempt_id="at-grandchild",
+            agent_instance="inst",
+            force_heavy=True,
+            **kwargs,
+        )
+    finally:
+        # Windows may still list an already terminated pid for a moment, so give
+        # it time to vanish; an untouched grandchild would sleep far longer.
+        try:
+            pid, started = pid_file.read_text().split()
+            survivor = psutil.Process(int(pid))
+            # A reused pid is someone else's process: never wait for it or kill it.
+            alive = survivor.create_time() == float(started)
+            alive = alive and bool(psutil.wait_procs([survivor], timeout=5)[1])
+            alive = alive and survivor.status() != psutil.STATUS_ZOMBIE
+        except psutil.NoSuchProcess:
+            alive = False
+        if alive:
+            survivor.kill()
+        assert not alive, "a pytest descendant outlived the released slot"
+
+
+def test_timeout_kills_pytest_descendants_before_releasing(manager: HostResourceManager, tmp_path: pathlib.Path):
+    result = _run_with_grandchild(manager, tmp_path, sleep=120, timeout_seconds=15, heartbeat_interval_seconds=1)
+    assert result["status"] == "TIMEOUT"
+    assert manager.status()["active_units"] == 0
+    assert manager.status()["recovery_required"] == 0
+
+
+def test_lease_loss_kills_pytest_descendants(manager: HostResourceManager, tmp_path: pathlib.Path):
+    def fenced(*_args, **_kwargs):
+        if (tmp_path / "grandchild.pid").exists() and (tmp_path / "grandchild.pid").read_text():
+            raise ResourceAdmissionError("RESOURCE_LEASE_FENCED")
+
+    with patch.object(manager, "heartbeat", side_effect=fenced):
+        with pytest.raises(ResourceAdmissionError, match="RESOURCE_LEASE_FENCED"):
+            _run_with_grandchild(manager, tmp_path, sleep=120, timeout_seconds=60, heartbeat_interval_seconds=0.5)
+    assert manager.status()["active_units"] == 0
+    assert manager.status()["recovery_required"] == 0
+
+
+@pytest.mark.skipif(os.name != "nt", reason="POSIX keeps waiting for the group instead of reaping its leader")
+def test_finished_pytest_does_not_wait_for_a_leftover_descendant(manager: HostResourceManager, tmp_path: pathlib.Path):
+    result = _run_with_grandchild(manager, tmp_path, sleep=0, timeout_seconds=60, heartbeat_interval_seconds=1)
+    assert result["status"] == "PASSED"
+    assert result["elapsed_seconds"] < 50
+    assert manager.status()["active_units"] == 0
+
+
+def test_unproven_tree_exit_keeps_the_slot(manager: HostResourceManager, tmp_path: pathlib.Path):
+    from scripts.conductor_processes import ContainedProcess
+
+    test_file = tmp_path / "test_ok_resource.py"
+    test_file.write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+    real_close = ContainedProcess.close
+
+    def unproven(self):
+        real_close(self)
+        return False
+
+    with patch.object(ContainedProcess, "close", unproven):
+        manager.run_bounded_pytest(
+            python_executable=sys.executable,
+            pytest_args=[str(test_file)],
+            cwd=tmp_path,
+            attempt_id="at-unproven",
+            agent_instance="inst",
+            force_heavy=True,
+            timeout_seconds=60,
+        )
+    assert manager.status()["recovery_required"] == 1
+    waiting = manager.request(purpose="pytest_full", attempt_id="at-next", agent_instance="inst-next")
+    assert waiting["state"] == HostResourceRequestState.QUEUED.value
+
+
+def test_failed_identity_registration_never_runs_pytest_and_frees_the_slot(
+    manager: HostResourceManager, tmp_path: pathlib.Path
+):
+    from scripts.conductor_processes import ContainmentError
+
+    marker = tmp_path / "pytest_ran"
+    test_file = tmp_path / "test_ok_resource.py"
+    test_file.write_text(f"import pathlib\npathlib.Path({str(marker)!r}).touch()\ndef test_ok():\n    assert True\n",
+                         encoding="utf-8")
+    with patch("scripts.conductor_resources.psutil.Process", side_effect=RuntimeError("identity unavailable")):
+        with pytest.raises(ContainmentError):
+            manager.run_bounded_pytest(
+                python_executable=sys.executable,
+                pytest_args=[str(test_file)],
+                cwd=tmp_path,
+                attempt_id="at-unregistered",
+                agent_instance="inst",
+                force_heavy=True,
+                timeout_seconds=60,
+            )
+    status = manager.status()
+    assert status["active_units"] == 0
+    if os.name == "nt":
+        assert not marker.exists()
+        # POSIX cannot prove the group identity without psutil, so it may keep custody.
+        assert status["recovery_required"] == 0
+
+
 def test_pytest_classification_is_conservative_and_focused_does_not_consume_slot(
     manager: HostResourceManager, tmp_path: pathlib.Path
 ):

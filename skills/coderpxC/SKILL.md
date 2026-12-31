@@ -64,14 +64,14 @@ installed ordinary-router receipt identifies the served Vertex lane,
   Supervised work goes through `dispatch.py lane` with a supported role.
   There is no automatic reorder of the outward chain.
 - **Review selector**: Use candidate review selector `review: vertex_gemini` if
-  qualified against a producer of another family. Strict family independence
-  applies: no Gemini family reviewer for a Gemini producer even if different
-  transport; Vertex may review a verified independent non-Gemini producer.
+  qualified. For code, the reviewer must be neither the runtime nor the model
+  that wrote the change. Another model of the same family is permitted; a
+  reviewer from another family is optional.
 - **Local execution under C**: Vertex has no local access. The C assignment
   selects a qualified local executor. That executor verifies the base,
   applies the returned file or patch in its
   owned worktree, runs the component suite, then routes the exact applied head
-  to an independent other-family reviewer.
+  to an independent reviewer that did not write it.
 - **Packet and stream handling**: Use normal scan on the rendered outbound
   packet and attachments and reject unsafe packets before sending. If SSE stops
   after a possible submit without confirmed completion, keep the original attempt
