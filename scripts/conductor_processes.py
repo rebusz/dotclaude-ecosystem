@@ -22,7 +22,7 @@ import psutil
 _WINDOWS = os.name == "nt"
 _CREATE_SUSPENDED = 0x00000004
 _KILL_ON_JOB_CLOSE = 0x00002000
-_CLEANUP_SECONDS = 5.0
+_CLEANUP_SECONDS = 30.0  # Only a stuck tree waits this long; a loaded host needs more than a few seconds.
 _SIGKILL = getattr(signal, "SIGKILL", 9)
 
 
@@ -316,9 +316,14 @@ class ContainedProcess:
             if self._api.active_processes(self._job):
                 self._api.terminate(self._job)
             if self.process is not None:
-                self.process.wait(timeout=max(0.001, deadline - time.monotonic()))
+                try:
+                    self.process.wait(timeout=max(0.001, deadline - time.monotonic()))
+                except subprocess.TimeoutExpired:
+                    self.cleanup_errors.append(f"leader still running: {self._describe_members()}")
+                    return False
             while self._api.active_processes(self._job):
                 if time.monotonic() >= deadline:
+                    self.cleanup_errors.append(f"job still active: {self._describe_members()}")
                     return False
                 time.sleep(0.01)
             terminal = True
@@ -328,6 +333,20 @@ class ContainedProcess:
             self.process.wait(timeout=max(0.001, deadline - time.monotonic()))
             terminal = True
         return terminal
+
+    def _describe_members(self) -> str:
+        """Name what refused to die; the evidence is gone once the Job handle closes."""
+        try:
+            described = []
+            for pid in self._api.member_pids(self._job)[:8]:
+                try:
+                    process = psutil.Process(pid)
+                    described.append(f"{pid} {process.name()} {process.status()} threads={process.num_threads()}")
+                except psutil.Error as exc:
+                    described.append(f"{pid} {type(exc).__name__}")
+            return ", ".join(described) or "no listed members"
+        except OSError as exc:
+            return type(exc).__name__
 
     def _close_posix(self, deadline: float) -> bool:
         if self.process is None:

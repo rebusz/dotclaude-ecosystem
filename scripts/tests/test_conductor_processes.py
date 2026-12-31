@@ -268,6 +268,15 @@ def test_registration_failure_with_ambiguous_cleanup_exposes_retained_custody(wi
     assert raised.value.contained_process.cleanup_errors == ["OSError"]
 
 
+def test_stuck_tree_names_its_members_before_the_job_handle_closes(windows):
+    windows.api.stuck = True
+    child = launch()
+    windows.events.clear()
+    assert child.close() is False
+    assert "456 " in child.cleanup_errors[0] and "457 " in child.cleanup_errors[0]
+    assert windows.events.index("membership") < windows.events.index("close-job")
+
+
 def test_stream_files_remain_caller_owned_and_pipes_are_closed(windows):
     caller_file = io.StringIO()
     child = launch(stdout=caller_file)

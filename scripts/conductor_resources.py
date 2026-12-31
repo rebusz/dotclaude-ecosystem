@@ -18,6 +18,7 @@ import pathlib
 import psutil
 import re
 import subprocess
+import sys
 import time
 from typing import Any, Dict, Mapping, Optional, Sequence
 import uuid
@@ -1558,6 +1559,7 @@ class HostResourceManager:
             # xdist workers and other descendants can outlive pytest itself.
             # `contained is None` means the launch failed before a child existed.
             if contained is not None and not contained.close():
+                print(f"conductor: pytest tree not proven dead: {contained.cleanup_errors}", file=sys.stderr)
                 self._mark_recovery(request_id, reason="PYTEST_TERMINATION_AMBIGUOUS")
             elif lease_id and lease_lost:
                 # We killed the tree and proved its exit, but the request may
