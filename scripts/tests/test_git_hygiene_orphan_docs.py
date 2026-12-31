@@ -1,5 +1,6 @@
-"""One undiffable branch cannot abort the hygiene report (2026-10-17: a single
-exit-128 `git diff base...branch` on Tsignal killed the whole dry-run)."""
+"""The stranded-design-doc scan reads every unmerged branch, and one unreadable
+branch cannot abort the hygiene report (2026-10-17: a single failed git call on
+Tsignal killed the whole dry-run)."""
 
 from __future__ import annotations
 
@@ -19,25 +20,89 @@ def _git(repo: Path, *args: str) -> None:
     )
 
 
-def test_an_orphan_branch_is_reported_unscanned_and_the_rest_still_scanned(tmp_path: Path) -> None:
+def _doc(repo: Path, name: str) -> None:
+    path = repo / "design" / "plans" / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"# {name}\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", name)
+
+
+def _repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "-q", "-b", "main")
-    _git(repo, "commit", "-q", "--allow-empty", "-m", "base")
-    _git(repo, "checkout", "-q", "-b", "feature")
-    (repo / "design" / "plans").mkdir(parents=True)
-    (repo / "design" / "plans" / "2026-10-17_only_here.md").write_text("# plan\n", encoding="utf-8")
-    _git(repo, "add", "-A")
-    _git(repo, "commit", "-q", "-m", "plan")
-    _git(repo, "checkout", "-q", "--orphan", "lonely")  # no merge base with main: diff exits 128
-    _git(repo, "commit", "-q", "--allow-empty", "-m", "unrelated")
+    _doc(repo, "kept.md")
+    _doc(repo, "retired.md")
+    return repo
+
+
+def test_only_docs_that_base_never_had_are_reported(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _git(repo, "checkout", "-q", "-b", "one")
+    _doc(repo, "plan żółty.md")
+    _git(repo, "checkout", "-q", "-b", "two")  # same folder content as "one"
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "more")
+    _git(repo, "checkout", "-q", "--orphan", "unrelated")  # no merge base with main
+    _git(repo, "rm", "-rqf", ".")
+    _doc(repo, "lonely.md")
     _git(repo, "checkout", "-q", "main")
+    _git(repo, "rm", "-q", "design/plans/retired.md")  # still on both branches, and in main's history
+    _git(repo, "commit", "-q", "-m", "retire")
 
     unscanned: list[str] = []
     docs = git_hygiene.orphan_design_docs(str(repo), "main", unscanned)
 
-    assert unscanned == ["lonely"]
-    assert [d["file"] for d in docs] == ["design/plans/2026-10-17_only_here.md"]
+    assert unscanned == []
+    assert docs == [
+        {"file": "design/plans/lonely.md", "branches": ["unrelated"], "single_ref": True},
+        {"file": "design/plans/plan żółty.md", "branches": ["one", "two"], "single_ref": False},
+    ]
+
+
+def test_an_unreadable_branch_is_reported_unscanned_and_the_rest_still_scanned(
+        tmp_path: Path, monkeypatch) -> None:
+    repo = _repo(tmp_path)
+    for branch in ("bad", "good"):
+        _git(repo, "checkout", "-q", "-b", branch, "main")
+        _doc(repo, f"{branch}.md")
+    _git(repo, "checkout", "-q", "main")
+    bad_tree = subprocess.run(["git", "-C", str(repo), "rev-parse", "bad:design/plans"],
+                              check=True, capture_output=True, text=True).stdout.strip()
+    real = git_hygiene.run_git
+
+    def run_git(path, args, check=True, stdin=None):
+        if args[0] == "ls-tree" and args[-1] == bad_tree:
+            return subprocess.CompletedProcess(args, 128, "", "fatal: not a tree object")
+        return real(path, args, check, stdin)
+
+    monkeypatch.setattr(git_hygiene, "run_git", run_git)
+    report = git_hygiene.analyze(str(repo), "main")
+
+    assert [d["file"] for d in report.orphan_docs] == ["design/plans/good.md"]
+    assert any("ORPHAN DOC SCAN" in a and "bad" in a for a in report.alarms)
+
+
+def test_deploy_plan_overlays_only_files_the_primary_left_alone(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    for name in ("free", "owned", "dirty", "same"):
+        (repo / name).write_text("0", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "files")
+    _git(repo, "branch", "live")
+    for name in ("free", "owned", "dirty", "same"):
+        (repo / name).write_text("base", encoding="utf-8")
+    _git(repo, "commit", "-q", "-am", "advance")
+    _git(repo, "checkout", "-q", "live")
+    (repo / "owned").write_text("mine", encoding="utf-8")
+    (repo / "same").write_text("base", encoding="utf-8")
+    _git(repo, "commit", "-q", "-am", "own change")
+    (repo / "dirty").write_text("wip", encoding="utf-8")
 
     report = git_hygiene.analyze(str(repo), "main")
-    assert any("ORPHAN DOC SCAN" in a and "lonely" in a for a in report.alarms)
+
+    assert report.deploy_overlay == ["free"]
+    assert {c["file"]: c["reason"] for c in report.deploy_conflicts} == {
+        "dirty": "uncommitted WIP in primary",
+        "owned": "primary branch 'live' has its own change",
+    }
