@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import sys
@@ -84,7 +85,8 @@ class TestRenderAndSync(unittest.TestCase):
             result = sar.sync_target(spec, root, init=False, write=False, show_diff=False)
             self.assertTrue(result.changed)
 
-    def test_write_is_idempotent(self):
+    @patch.object(sar, "validate_source_root", return_value=None)
+    def test_write_is_idempotent(self, gate):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d) / "rules"
             root.mkdir()
@@ -93,11 +95,13 @@ class TestRenderAndSync(unittest.TestCase):
             target.write_text("# Target\n\n" + sar.BEGIN + "\nold\n" + sar.END + "\n", encoding="utf-8")
             spec = sar.TargetSpec("test", target, (Path("core.md"),))
             first = sar.sync_target(spec, root, init=False, write=True, show_diff=False)
+            gate.assert_called_with(root, {Path("core.md")})
             second = sar.sync_target(spec, root, init=False, write=False, show_diff=False)
             self.assertTrue(first.changed)
             self.assertFalse(second.changed)
 
-    def test_write_creates_missing_parent_before_lock(self):
+    @patch.object(sar, "validate_source_root", return_value=None)
+    def test_write_creates_missing_parent_before_lock(self, gate):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d) / "rules"
             root.mkdir()
@@ -110,6 +114,7 @@ class TestRenderAndSync(unittest.TestCase):
                 default_title="# Target",
             )
             result = sar.sync_target(spec, root, init=True, write=True, show_diff=False)
+            gate.assert_called_with(root, {Path("core.md")})
             self.assertTrue(result.changed)
             self.assertTrue(target.exists())
 
@@ -216,6 +221,31 @@ class TestSourceRootGate(unittest.TestCase):
         (self.rules / "core.md").write_text("# core\nobey me\n", encoding="utf-8")
         with self.assertRaisesRegex(sar.SyncError, "uncommitted"):
             sar.validate_source_root(self.rules, self.SOURCES)
+
+    def test_tracked_but_wrong_source_tree_is_refused(self):
+        other = self.canon / "unrelated"
+        other.mkdir()
+        (other / "core.md").write_text("# different\n", encoding="utf-8")
+        self._git(self.canon, "add", "unrelated/core.md")
+        self._git(self.canon, "commit", "-q", "-m", "unrelated")
+        with self.assertRaisesRegex(sar.SyncError, "agent-rules directory"):
+            sar.validate_source_root(other, self.SOURCES)
+
+    def test_checked_single_target_real_git_roundtrip(self):
+        path = self.canon.parent / "fixture" / "AGENTS.md"
+        spec = sar.TargetSpec("demo", path, (Path("core.md"),))
+        with patch.object(sar.tempfile, "gettempdir", return_value=self._tmp.name):
+            first = sar.sync_target(spec, self.rules, init=True, write=True, show_diff=False)
+            self.assertTrue(first.changed)
+            self.assertEqual(sar.verify_backups(first.backup_path.parent, [spec]),
+                             {"demo": "generated"})
+            second = sar.sync_target(spec, self.rules, init=False, write=True, show_diff=False)
+            self.assertFalse(second.changed)
+            before = path.read_bytes()
+            (self.rules / "core.md").write_text("# changed", encoding="utf-8")
+            with self.assertRaisesRegex(sar.SyncError, "uncommitted"):
+                sar.sync_target(spec, self.rules, init=False, write=True, show_diff=False)
+            self.assertEqual(path.read_bytes(), before)
 
     def test_an_untracked_source_is_refused(self):
         (self.rules / "extra.md").write_text("# extra\n", encoding="utf-8")

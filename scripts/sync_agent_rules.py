@@ -13,10 +13,14 @@ Default source root:
 from __future__ import annotations
 
 import argparse
+import codecs
+from contextlib import ExitStack, contextmanager
 import difflib
 import hashlib
+import json
 import os
-import shutil
+import secrets
+import stat
 import subprocess
 import sys
 import tempfile
@@ -56,6 +60,7 @@ class TargetResult:
     backup_path: Path | None = None
     checksum: str = ""
     message: str = ""
+    file_sha256: str = ""
 
 
 def _read_text(path: Path) -> str:
@@ -67,44 +72,126 @@ def _read_text(path: Path) -> str:
         raise SyncError(f"{path}: cannot read ({exc})") from exc
 
 
-def _write_atomic(path: Path, text: str) -> Path:
+@dataclass(frozen=True)
+class Image:
+    data: bytes | None
+    mode: int = 0
+    identity: tuple[int, int, int] | None = None
+
+    @property
+    def digest(self) -> str | None:
+        return None if self.data is None else hashlib.sha256(self.data).hexdigest()
+
+
+@dataclass
+class Plan:
+    result: TargetResult
+    before: Image
+    payload: bytes
+    installed: Image | None = None
+
+    @property
+    def path(self) -> Path:
+        return self.result.spec.path
+
+
+def _snapshot(path: Path) -> Image:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return Image(None)
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise SyncError(f"{path}: expected an unlinked regular file")
+    data = path.read_bytes()
+    final = path.lstat()
+    if (not os.path.samestat(info, final) or info.st_size != len(data)
+            or info.st_mtime_ns != final.st_mtime_ns or info.st_mode != final.st_mode):
+        raise SyncError(f"{path}: changed during read")
+    return Image(data, stat.S_IMODE(info.st_mode), (info.st_dev, info.st_ino, info.st_mtime_ns))
+
+
+def _expect(path: Path, expected: Image) -> None:
+    if _snapshot(path) != expected:
+        raise SyncError(f"{path}: concurrent edit or replacement, refusing to overwrite")
+
+
+def _save(path: Path, data: bytes) -> None:
+    with path.open("xb") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+    if path.read_bytes() != data:
+        raise SyncError(f"{path}: readback mismatch")
+
+
+@contextmanager
+def _lock(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
-    backup_dir = Path(tempfile.gettempdir()) / "agent-rules-backups"
-    backup_dir.mkdir(parents=True, exist_ok=True)
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    backup = backup_dir / f"{path.name}.{stamp}.bak"
-    if path.exists():
-        shutil.copy2(path, backup)
-    else:
-        backup.write_text("", encoding="utf-8")
-
-    tmp_path = path.parent / f".{path.name}.agent-rules.tmp"
-    tmp_path.write_text(text, encoding="utf-8", newline="\n")
-    os.replace(tmp_path, path)
-    return backup
-
-
-def _acquire_lock(path: Path) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lock_path = path.parent / f".{path.name}.agent-rules.lock"
+    lock = path.parent / f".{path.name}.agent-rules.lock"
+    token = f"pid={os.getpid()} nonce={secrets.token_hex(16)}\n".encode()
     deadline = time.monotonic() + LOCK_TIMEOUT_S
     while True:
         try:
-            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(f"pid={os.getpid()}\n")
-            return lock_path
+            handle = lock.open("xb")
+            break
         except FileExistsError:
             if time.monotonic() >= deadline:
-                raise SyncError(f"{path}: lock timeout at {lock_path}")
+                raise SyncError(f"{path}: lock timeout at {lock}")
             time.sleep(0.1)
-
-
-def _release_lock(lock_path: Path) -> None:
+    with handle:
+        handle.write(token)
+    owner = _snapshot(lock)
+    if owner.data != token:
+        raise SyncError(f"{lock}: lock ownership lost")
     try:
-        lock_path.unlink()
-    except FileNotFoundError:
-        pass
+        yield lock, owner
+    finally:
+        previous = sys.exc_info()[1]
+        try:
+            _expect(lock, owner)
+            lock.unlink()
+        except (SyncError, OSError) as exc:
+            detail = f"{previous}. " if previous else ""
+            raise SyncError(f"{detail}Lock release failed: {exc}") from exc
+
+
+def _write_atomic(plan: Plan, lock: tuple[Path, Image], *, undo: bool = False) -> None:
+    path = plan.path
+    expected = plan.installed if undo else plan.before
+    assert expected is not None
+    data = plan.before.data if undo else plan.payload
+    if data is None:
+        _expect(*lock)
+        _expect(path, expected)
+        path.unlink()
+        _expect(path, Image(None))
+        return
+
+    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    tmp = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if plan.before.data is not None:
+            os.chmod(tmp, plan.before.mode)
+        staged = _snapshot(tmp)
+        if staged.data != data:
+            raise SyncError(f"{tmp}: staged bytes differ")
+        _expect(*lock)
+        _expect(path, expected)
+        if not undo:
+            plan.installed = staged
+        if expected.data is None:
+            # An intervening creation fails instead of being overwritten.
+            os.link(tmp, path)
+            tmp.unlink()
+        else:
+            os.replace(tmp, path)
+        _expect(path, staged)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _source_digest(parts: list[tuple[Path, str]]) -> str:
@@ -117,13 +204,25 @@ def _source_digest(parts: list[tuple[Path, str]]) -> str:
     return h.hexdigest()[:16]
 
 
-def render_block(source_root: Path, sources: tuple[Path, ...]) -> tuple[str, str]:
+def render_block(
+    source_root: Path, sources: tuple[Path, ...], *, frozen: dict[Path, Image] | None = None
+) -> tuple[str, str]:
     parts: list[tuple[Path, str]] = []
     for rel in sources:
         source_path = source_root / rel
-        if not source_path.exists():
-            raise SyncError(f"missing source file: {source_path}")
-        text = _read_text(source_path).strip()
+        if frozen is None:
+            if not source_path.exists():
+                raise SyncError(f"missing source file: {source_path}")
+            text = _read_text(source_path)
+        else:
+            data = frozen[source_path].data
+            if data is None:
+                raise SyncError(f"missing source file: {source_path}")
+            try:
+                text = data.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+            except UnicodeDecodeError as exc:
+                raise SyncError(f"{source_path}: not valid UTF-8") from exc
+        text = text.strip()
         if not text:
             raise SyncError(f"empty source file: {source_path}")
         parts.append((rel, text))
@@ -177,23 +276,28 @@ def replace_or_insert_block(
     *,
     default_title: str | None = None,
 ) -> str:
-    normalized = existing.replace("\r\n", "\n").replace("\r", "\n")
-    lines = normalized.splitlines()
-    if not lines and default_title:
-        lines = [default_title]
-    block = find_managed_block(normalized)
-    rendered_lines = [BEGIN, *rendered.rstrip("\n").splitlines(), END]
-
-    if block is None:
+    lines = existing.splitlines(keepends=True)
+    block = find_managed_block(existing)
+    newline = "\r\n" if "\r\n" in existing else "\r" if "\r" in existing else "\n"
+    body = rendered.rstrip("\n").replace("\n", newline) + newline
+    if block is not None:
+        begin, end = block
+        result = "".join(lines[:begin + 1]) + body + "".join(lines[end:])
+    else:
         if not init:
             raise DriftError("managed block missing; rerun with --init-managed-blocks")
-        insert_at = 1 if lines and lines[0].startswith("#") else 0
-        new_lines = lines[:insert_at] + [""] + rendered_lines + [""] + lines[insert_at:]
-    else:
-        begin, end = block
-        new_lines = lines[: begin + 1] + rendered.rstrip("\n").splitlines() + lines[end:]
-
-    return "\n".join(new_lines).rstrip() + "\n"
+        title = ""
+        if lines and lines[0].startswith("#"):
+            title = lines.pop(0).rstrip("\r\n")
+        elif not lines and default_title:
+            title = default_title
+        prefix = title + newline * 2 if title else ""
+        result = prefix + BEGIN + newline + body + END + newline
+        if lines:
+            result += newline + "".join(lines)
+    # A source containing markers or a fence crossing the boundary is invalid.
+    find_managed_block(result)
+    return result
 
 
 def validate_constraints(spec: TargetSpec, text: str) -> None:
@@ -340,6 +444,198 @@ def tier_target_specs(tier: str) -> list[TargetSpec]:
     return specs
 
 
+def _plan(spec: TargetSpec, source_root: Path, init: bool, show_diff: bool,
+          frozen: dict[Path, Image] | None) -> Plan:
+    rendered, checksum = render_block(source_root, spec.sources, frozen=frozen)
+    before = _snapshot(spec.path)
+    raw = before.data or b""
+    try:
+        existing = raw.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise SyncError(f"{spec.path}: not valid UTF-8") from exc
+    text = replace_or_insert_block(existing, rendered, init, default_title=spec.default_title)
+    payload = text.encode("utf-8-sig" if raw.startswith(codecs.BOM_UTF8) else "utf-8")
+    validate_constraints(spec, payload.decode("utf-8"))
+    changed = raw != payload
+    if show_diff and changed:
+        print("\n".join(difflib.unified_diff(
+            existing.splitlines(), text.splitlines(), fromfile=str(spec.path),
+            tofile=f"{spec.path} (agent-rules)", lineterm="",
+        )))
+    result = TargetResult(spec, changed, checksum=checksum, message="changed" if changed else "clean",
+                          file_sha256=hashlib.sha256(payload).hexdigest())
+    return Plan(result, before, payload)
+
+
+def _backup_batch(changes: list[Plan]) -> Path:
+    root = Path(tempfile.gettempdir()).resolve() / "agent-rules-backups"
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if root.is_symlink() or root.resolve() != root.absolute():
+        raise SyncError(f"{root}: refusing redirected backup directory")
+    folder = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=root))
+    records = []
+    for i, plan in enumerate(changes):
+        key = hashlib.sha256(os.fsencode(plan.path.resolve())).hexdigest()[:16]
+        path = folder / f"{i:04d}-{key}-{plan.path.name}.bak"
+        _save(path, plan.before.data or b"")
+        plan.result.backup_path = path
+        records.append({
+            "name": plan.result.spec.name, "path": str(plan.path.resolve()),
+            "backup": path.name, "existed": plan.before.data is not None,
+            "mode": plan.before.mode, "before_sha256": plan.before.digest,
+            "after_sha256": plan.result.file_sha256,
+            "source_checksum": plan.result.checksum,
+        })
+    manifest = json.dumps({"version": 1, "targets": records}, indent=2) + "\n"
+    _save(folder / "manifest.json", manifest.encode("utf-8"))
+    return folder
+
+
+def verify_backups(folder: Path, specs: list[TargetSpec]) -> dict[str, str]:
+    """Read-only consistency check. A manifest can never supply a write destination."""
+    try:
+        manifest = json.loads(_read_text(folder / "manifest.json"))
+    except ValueError as exc:
+        raise SyncError("invalid recovery manifest") from exc
+    if (not isinstance(manifest, dict) or manifest.get("version") != 1
+            or not isinstance(manifest.get("targets"), list) or not manifest["targets"]):
+        raise SyncError("unsupported or empty recovery manifest")
+    allowed = {spec.name: spec.path for spec in specs}
+    files = {p.name: p for p in folder.glob("*.bak")}
+    states = {}
+    for record in manifest["targets"]:
+        if not isinstance(record, dict):
+            raise SyncError("invalid backup record")
+        name, file = record.get("name"), record.get("backup")
+        if (not isinstance(name, str) or name in states or name not in allowed
+                or not isinstance(file, str) or file not in files
+                or record.get("path") != str(allowed[name].resolve())):
+            raise SyncError("backup target unknown, repeated or outside selection")
+        saved = _snapshot(files.pop(file))
+        before = record.get("before_sha256")
+        if (saved.data is None or "before_sha256" not in record
+                or record.get("existed") is not (before is not None)
+                or (before is not None and saved.digest != before)
+                or (before is None and saved.data != b"")):
+            raise SyncError(f"{name}: corrupt backup or invalid existence flag")
+        current = _snapshot(allowed[name]).digest
+        after = record.get("after_sha256")
+        if not isinstance(after, str) or len(after) != 64 or any(c not in "0123456789abcdef" for c in after):
+            raise SyncError(f"{name}: invalid postimage digest")
+        states[name] = "original" if current == before else "generated" if current == after else "diverged"
+    if files:
+        raise SyncError("unlisted backup files")
+    return states
+
+
+def _rollback(changes: list[Plan], locks: dict[Path, tuple[Path, Image]]) -> list[str]:
+    issues = []
+    for plan in reversed(changes):
+        if plan.installed is None:
+            continue
+        try:
+            if _snapshot(plan.path) == plan.before:
+                continue  # Replacement itself failed.
+            _expect(plan.path, plan.installed)
+            backup = plan.result.backup_path
+            if backup is None or _snapshot(backup).data != (plan.before.data or b""):
+                raise SyncError("backup missing or changed")
+            _write_atomic(plan, locks[plan.path], undo=True)
+            if _snapshot(plan.path).data != plan.before.data:
+                raise SyncError("recovery readback mismatch")
+        except (OSError, SyncError) as exc:
+            issues.append(f"{plan.path}: {exc}")
+    return issues
+
+
+def _commit(plans: list[Plan], sources: dict[Path, Image]) -> None:
+    changes = [p for p in plans if p.result.changed]
+    if not changes:
+        return
+    with ExitStack() as stack:
+        locks = {path: stack.enter_context(_lock(path)) for path in sorted(p.path for p in plans)}
+        for plan in plans:
+            _expect(plan.path, plan.before)
+        for path, expected in sources.items():
+            _expect(path, expected)
+        folder = _backup_batch(changes)
+        selected = [p.result.spec for p in changes]
+        if set(verify_backups(folder, selected).values()) != {"original"}:
+            raise SyncError(f"{folder}: targets changed before installation")
+        try:
+            for plan in changes:
+                _write_atomic(plan, locks[plan.path])
+            for plan in plans:
+                _expect(*locks[plan.path])
+                _expect(plan.path, plan.installed or plan.before)
+            for path, expected in sources.items():
+                _expect(path, expected)
+            if set(verify_backups(folder, selected).values()) != {"generated"}:
+                raise SyncError("postimage verification failed")
+        except BaseException as exc:
+            issues = _rollback(changes, locks)
+            state = "INCOMPLETE: " + " | ".join(issues) if issues else "complete"
+            raise SyncError(f"{exc}. Rollback {state}. Recovery files: {folder}") from exc
+
+
+def _manifest(results: list[TargetResult]) -> dict:
+    return {"version": 1, "sha256": {r.spec.name: r.file_sha256 for r in results}}
+
+
+def _verify_manifest(path: Path, results: list[TargetResult]) -> None:
+    try:
+        expected = json.loads(_read_text(path))
+    except ValueError as exc:
+        raise SyncError(f"{path}: invalid JSON manifest") from exc
+    if expected != _manifest(results):
+        raise DriftError(f"{path}: full file content or selected targets differ from reviewed manifest")
+
+
+def sync_batch(
+    specs: list[TargetSpec],
+    source_root: Path,
+    *,
+    init: bool,
+    write: bool,
+    show_diff: bool,
+    manifest: Path | None = None,
+) -> list[TargetResult]:
+    unique: dict[Path, TargetSpec] = {}
+    for spec in specs:
+        path = spec.path.parent.resolve() / spec.path.name
+        if unique.setdefault(path, spec) != spec:
+            raise SyncError(f"{path}: conflicting target specifications")
+    rels = {rel for spec in unique.values() for rel in spec.sources}
+    if len({spec.name for spec in unique.values()}) != len(unique):
+        raise SyncError("duplicate target name")
+    if write:
+        validate_source_root(source_root, rels)
+    sources = {source_root / rel: _snapshot(source_root / rel) for rel in rels} if write else {}
+    plans = []
+    problems = []
+    fatal = False
+    for spec in unique.values():
+        try:
+            plan = _plan(spec, source_root, init, show_diff, sources if write else None)
+            if (write and plan.result.changed and plan.before.data is not None
+                    and not plan.before.mode & stat.S_IWUSR):
+                raise SyncError("read-only target")
+            plans.append(plan)
+        except (OSError, SyncError) as exc:
+            problems.append(f"{spec.name} ({spec.path}): {exc}")
+            fatal |= not isinstance(exc, DriftError)
+    if problems:
+        error = SyncError if fatal else DriftError
+        raise error("\n".join(problems))
+    results = [p.result for p in plans]
+    if manifest is not None:
+        _verify_manifest(manifest, results)
+    if write:
+        validate_source_root(source_root, rels)
+        _commit(plans, sources)
+    return results
+
+
 def sync_target(
     spec: TargetSpec,
     source_root: Path,
@@ -348,46 +644,8 @@ def sync_target(
     write: bool,
     show_diff: bool,
 ) -> TargetResult:
-    rendered, checksum = render_block(source_root, spec.sources)
-    existing = _read_text(spec.path) if spec.path.exists() else ""
-    new_text = replace_or_insert_block(
-        existing,
-        rendered,
-        init=init,
-        default_title=spec.default_title,
-    )
-    validate_constraints(spec, new_text)
-    changed = existing.replace("\r\n", "\n").replace("\r", "\n").rstrip() != new_text.rstrip()
-
-    if show_diff and changed:
-        diff = difflib.unified_diff(
-            existing.splitlines(),
-            new_text.splitlines(),
-            fromfile=str(spec.path),
-            tofile=f"{spec.path} (agent-rules)",
-            lineterm="",
-        )
-        print("\n".join(diff))
-
-    backup = None
-    if write and changed:
-        lock_path = _acquire_lock(spec.path)
-        try:
-            # Re-read while holding the lock so concurrent edits are not lost.
-            locked_existing = _read_text(spec.path) if spec.path.exists() else ""
-            locked_new = replace_or_insert_block(
-                locked_existing,
-                rendered,
-                init=init,
-                default_title=spec.default_title,
-            )
-            validate_constraints(spec, locked_new)
-            backup = _write_atomic(spec.path, locked_new)
-        finally:
-            _release_lock(lock_path)
-
-    status = "changed" if changed else "clean"
-    return TargetResult(spec=spec, changed=changed, backup_path=backup, checksum=checksum, message=status)
+    """Single-target API with the same gates and backup format as the CLI."""
+    return sync_batch([spec], source_root, init=init, write=write, show_diff=show_diff)[0]
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -428,6 +686,13 @@ def validate_source_root(source_root: Path, sources: set[Path]) -> None:
             f"--source-root {source_root} is not a checkout of the canonical repository "
             f"({DEFAULT_SOURCE_ROOT.parent}); refusing to write"
         )
+    top = _git(source_root, "rev-parse", "--show-toplevel")
+    if top.returncode or source_root.resolve() != Path(top.stdout.strip()).resolve() / "agent-rules":
+        raise SyncError("expected the canonical agent-rules directory inside its worktree")
+    for rel in sources:
+        source = source_root / rel
+        if source.resolve() != source_root.resolve() / rel or ".." in rel.parts or rel.is_absolute():
+            raise SyncError(f"redirected source: {rel}")
     rels = sorted(str(path) for path in sources)
     if _git(source_root, "ls-files", "--error-unmatch", "--", *rels).returncode != 0:
         raise SyncError("an agent-rules source file is not tracked by git; refusing to write")
@@ -441,6 +706,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     action.add_argument("--check", action="store_true", help="Check drift without writing (default)")
     action.add_argument("--diff", action="store_true", help="Print unified diff without writing")
     action.add_argument("--write", action="store_true", help="Write managed blocks")
+    action.add_argument("--candidate-manifest", action="store_true",
+                        help="Print proposed complete-file hashes for review without writing")
+    action.add_argument("--verify-backup", type=Path,
+                        help="Verify a backup directory and classify current targets without writing")
+    parser.add_argument("--expect-manifest", type=Path,
+                        help="Require reviewed hashes for the exact set of complete outputs")
     parser.add_argument("--init-managed-blocks", action="store_true", help="Insert missing managed blocks")
     parser.add_argument("--repo", type=Path, default=None, help="Allowlisted repo path to include")
     parser.add_argument(
@@ -478,35 +749,36 @@ def main(argv: list[str] | None = None) -> int:
                 raise SyncError(f"unknown target filter(s): {', '.join(sorted(missing))}")
         if not specs:
             raise SyncError("no targets selected")
-        if write:
-            validate_source_root(source_root, {rel for spec in specs for rel in spec.sources})
+        if args.verify_backup:
+            if args.expect_manifest or args.init_managed_blocks:
+                raise SyncError("backup verification does not render targets")
+            states = verify_backups(args.verify_backup, specs)
+            if not args.quiet:
+                for name, state in states.items():
+                    print(f"{name}: backup=verified current={state}")
+            return 2 if "diverged" in states.values() else 0
+        results = sync_batch(specs, source_root, init=args.init_managed_blocks,
+                             write=write, show_diff=show_diff, manifest=args.expect_manifest)
 
-        results: list[TargetResult] = []
-        for spec in specs:
-            results.append(
-                sync_target(
-                    spec,
-                    source_root,
-                    init=args.init_managed_blocks,
-                    write=write,
-                    show_diff=show_diff,
-                )
-            )
+        if args.candidate_manifest:
+            print(json.dumps(_manifest(results), indent=2, sort_keys=True))
+            return 0
 
         if not args.quiet:
             for result in results:
                 backup = f" backup={result.backup_path}" if result.backup_path else ""
-                print(
-                    f"{result.spec.name}: {result.message} checksum={result.checksum} "
-                    f"path={result.spec.path}{backup}"
-                )
+                full = "unverified"
+                if args.expect_manifest:
+                    full = "verified" if write or not result.changed else "pending"
+                print(f"{result.spec.name}: managed={result.message} full={full} "
+                      f"checksum={result.checksum} path={result.spec.path}{backup}")
 
         changed = any(result.changed for result in results)
         return 0 if write or not changed else 2
     except DriftError as exc:
         print(f"DRIFT: {exc}", file=sys.stderr)
         return 2
-    except SyncError as exc:
+    except (SyncError, OSError, subprocess.TimeoutExpired) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
