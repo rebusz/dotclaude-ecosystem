@@ -153,3 +153,57 @@ def test_deploy_never_overwrites_work_it_was_not_asked_about(tmp_path: Path) -> 
     assert {c["file"] for c in report.deploy_conflicts} == {"folder", "nested/f"}
     assert [path.read_text(encoding="utf-8") for path in work] == ["wip"] * 4
     assert [(repo / name).read_text(encoding="utf-8") for name in report.deploy_overlay] == ["base"] * 2
+
+
+def test_a_nested_folder_equal_to_another_branch_root_is_still_walked(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _git(repo, "checkout", "-q", "-b", "feat")
+    site = repo / "design" / "mockups" / "site"
+    (site / "css").mkdir(parents=True)
+    (site / "index.html").write_text("page", encoding="utf-8")
+    (site / "css" / "a.css").write_text("style", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "site")
+    pages = subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.email=t@example.com", "-c", "user.name=t",
+         "commit-tree", "-m", "pages", "feat:design/mockups/site"],
+        check=True, capture_output=True, text=True).stdout.strip()
+    _git(repo, "branch", "gh-pages", pages)
+    _git(repo, "checkout", "-q", "main")
+
+    unscanned: list[str] = []
+    docs = git_hygiene.orphan_design_docs(str(repo), "main", unscanned)
+
+    assert unscanned == []
+    assert [d["file"] for d in docs] == ["design/mockups/site/css/a.css", "design/mockups/site/index.html"]
+
+
+def test_damaged_folders_hide_only_their_own_branches(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    folders = {}
+    for branch in ("b1", "b2", "b3", "b4", "b5", "b6"):
+        _git(repo, "checkout", "-q", "-b", branch, "main")
+        _doc(repo, f"{branch}.md")
+        oid = subprocess.run(["git", "-C", str(repo), "rev-parse", f"{branch}:design/plans"],
+                             check=True, capture_output=True, text=True).stdout.strip()
+        folders[oid] = branch
+    _git(repo, "checkout", "-q", "main")
+    damaged = sorted(folders)[:3]  # asked for first, so the healthy ones come after
+    for oid, keep in zip(damaged, (20, 0, 20), strict=True):
+        loose = repo / ".git" / "objects" / oid[:2] / oid[2:]
+        loose.chmod(0o666)
+        loose.write_bytes(loose.read_bytes()[:keep])
+
+    unscanned: list[str] = []
+    docs = git_hygiene.orphan_design_docs(str(repo), "main", unscanned)
+
+    lost = {folders[oid] for oid in damaged}
+    assert set(unscanned) == lost
+    assert {d["file"] for d in docs} == {f"design/plans/{b}.md" for b in folders.values() if b not in lost}
+
+
+def test_a_malformed_tree_is_unreadable_not_empty() -> None:
+    good = b"40000 plans\0" + b"\x01" * 20
+    assert git_hygiene._tree_entries(good, 20) == [("plans", "01" * 20, True)]
+    for bad in (good[:-1], b"garbage", b"40000 plans", good + b"x"):
+        assert git_hygiene._tree_entries(bad, 20) is None

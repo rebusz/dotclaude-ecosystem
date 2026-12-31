@@ -194,31 +194,40 @@ def looks_r3(subjects: list[str]) -> bool:
 DESIGN_PATHS = ("design/plans/", "design/audits/", "design/visions/", "design/mockups/")
 
 
+def _tree_entries(body: bytes, width: int) -> Optional[list[tuple[str, str, bool]]]:
+    entries, at = [], 0
+    while at < len(body):
+        mode, space, rest = body[at:].partition(b" ")
+        name, nul, _ = rest.partition(b"\0")
+        start = at + len(mode) + len(name) + 2
+        at = start + width
+        if not space or not nul or at > len(body):
+            return None
+        entries.append((name.decode("utf-8", "replace"), body[start:at].hex(), mode.lstrip(b"0") == b"40000"))
+    return entries
+
+
 def read_trees(repo: str, oids: set[str]) -> dict[str, Optional[list[tuple[str, str, bool]]]]:
     """Entries (name, object id, is_tree) of many git trees; None for one git cannot read."""
-    order = sorted(oids)
-    if not order:
-        return {}
-    raw = subprocess.run(["git", "-C", repo, "cat-file", "--batch"], capture_output=True,
-                         input=("\n".join(order) + "\n").encode()).stdout
-    trees: dict[str, Optional[list[tuple[str, str, bool]]]] = dict.fromkeys(order)
-    pos = 0
-    while (eol := raw.find(b"\n", pos)) >= 0:
-        header = raw[pos:eol].decode("utf-8", "replace").split()
-        pos = eol + 1
-        if len(header) != 3:
-            continue  # "<id> missing"
-        oid, kind, size = header[0], header[1], int(header[2])
-        body, pos = raw[pos:pos + size], pos + size + 1
-        if kind != "tree" or len(body) != size:
-            continue
-        entries, at, width = [], 0, len(oid) // 2
-        while at < size:
-            nul = body.index(b"\0", at)
-            mode, name = body[at:nul].split(b" ", 1)
-            at = nul + 1 + width
-            entries.append((name.decode("utf-8", "replace"), body[nul + 1:at].hex(), mode == b"40000"))
-        trees[oid] = entries
+    todo = sorted(oids)
+    trees: dict[str, Optional[list[tuple[str, str, bool]]]] = dict.fromkeys(todo)
+    while todo:
+        cp = subprocess.run(["git", "-C", repo, "cat-file", "--batch"], capture_output=True,
+                            input=("\n".join(todo) + "\n").encode())
+        raw, pos, answered = cp.stdout, 0, 0
+        while (eol := raw.find(b"\n", pos)) >= 0:
+            header = raw[pos:eol].decode("utf-8", "replace").split()
+            pos = eol + 1
+            if len(header) == 3:
+                oid, kind, size = header[0], header[1], int(header[2])
+                body, pos = raw[pos:pos + size], pos + size + 1
+                if len(body) != size:
+                    break
+                if kind == "tree":
+                    trees[oid] = _tree_entries(body, len(oid) // 2)
+            answered += 1  # anything else is "<id> missing"
+        # A damaged object ends the batch: leave that one unread and ask for the rest.
+        todo = todo[answered + 1:] if cp.returncode else []
     return trees
 
 
@@ -239,9 +248,11 @@ def design_files(repo: str, roots: set[str]) -> dict[str, Optional[set[tuple[str
     designs = subtrees(roots, {"design"})
     trees.update(read_trees(repo, designs - trees.keys()))
     level = folders = subtrees(designs, wanted)
+    walked: set[str] = set()  # not `trees`: a nested folder can equal some branch's root
     while level:
         trees.update(read_trees(repo, level - trees.keys()))
-        level = subtrees(level) - trees.keys()
+        walked |= level
+        level = subtrees(level) - walked
 
     listed: dict[str, Optional[set[tuple[str, str]]]] = {}
 
