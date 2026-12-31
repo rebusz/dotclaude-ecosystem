@@ -28,6 +28,8 @@ TOOL_SCRIPTS = {
     "conductor_mcp": "conductor_mcp.py",
     "conductor_install": "conductor_install.py",
 }
+# Added after installs already existed; a manifest without it is old, not damaged.
+LATER_TOOLS = {"conductor_gui"}
 
 
 class InstallError(RuntimeError):
@@ -287,9 +289,7 @@ def _load_manifest(path: pathlib.Path, ownership_home: pathlib.Path) -> Dict[str
         not _is_hex_digest(raw["source_head_sha"], lengths={40, 64})
         or not _is_hex_digest(raw["source_tree_sha256"], lengths={64})
         or not isinstance(raw["interpreter"], str)
-        # An install made before a tool was added stays valid, so it can be upgraded.
-        or not raw["canonical_commands"]
-        or not set(raw["canonical_commands"]) <= set(TOOL_SCRIPTS)
+        or set(raw["canonical_commands"]) | LATER_TOOLS != set(TOOL_SCRIPTS)
         or set(raw["canonical_commands"]) != set(raw["shims"])
     ):
         raise InstallError("invalid install manifest identity")

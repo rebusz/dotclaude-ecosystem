@@ -72,9 +72,10 @@ def test_install_without_the_gui_entry_is_valid_and_upgradable(tmp_path: pathlib
     [
         lambda m: m["shims"].pop("conductor_gui"),
         lambda m: (m["shims"].clear(), m["canonical_commands"].clear()),
+        lambda m: [m[k].pop("conductorctl") for k in ("shims", "canonical_commands")],
         lambda m: [m[k].update(foreign=m[k]["conductorctl"]) for k in ("shims", "canonical_commands")],
     ],
-    ids=["mismatched", "empty", "unknown-tool"],
+    ids=["mismatched", "empty", "original-tool-missing", "unknown-tool"],
 )
 def test_manifest_with_inconsistent_tools_is_rejected(tmp_path: pathlib.Path, edit):
     install(home=tmp_path)
