@@ -40,6 +40,7 @@ import json
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -54,15 +55,28 @@ def _contains(parent: str, child: str) -> bool:
     return child == parent or child.startswith(parent + os.sep)
 
 
-def run_git(repo: str, args: list[str], check: bool = True) -> subprocess.CompletedProcess:
+# Read-only git calls run side by side: on 1000 worktrees and 4000 branches the
+# one-at-a-time report outlived its scheduled budget (2026-12-30).
+SCAN_WORKERS = 8
+
+
+def run_git(repo: str, args: list[str], check: bool = True,
+            stdin: Optional[str] = None) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["git", "-C", repo, *args],
-        capture_output=True, text=True, check=check,
+        input=stdin, check=check, capture_output=True,
+        text=True, encoding="utf-8", errors="replace",
     )
 
 
 def git_out(repo: str, args: list[str]) -> str:
     return run_git(repo, args).stdout.strip()
+
+
+def top_level(repo: str) -> str:
+    """Checkout root, so that paths git prints and paths git is given mean the same files."""
+    cp = run_git(repo, ["rev-parse", "--show-toplevel"], check=False)
+    return cp.stdout.strip() or repo  # a bare repository has no checkout root
 
 
 def is_ancestor(repo: str, ref: str, base: str) -> bool:
@@ -130,11 +144,11 @@ def parse_worktrees(repo: str) -> list[Worktree]:
     return wts
 
 
-def worktree_status(repo_path: str) -> tuple[bool, bool]:
-    """Return (has_tracked_changes, has_untracked). Empty/missing -> (False, False)."""
+def worktree_status(repo_path: str) -> Optional[tuple[bool, bool]]:
+    """Return (has_tracked_changes, has_untracked), or None when git cannot tell."""
     cp = run_git(repo_path, ["status", "--porcelain"], check=False)
     if cp.returncode != 0:
-        return (False, False)  # dir gone / unreadable -> handled via prunable
+        return None  # never "clean": an unreadable worktree must not become reapable
     tracked = untracked = False
     for line in cp.stdout.splitlines():
         if line.startswith("?? "):
@@ -150,11 +164,128 @@ def unique_commits(repo: str, ref: str, base: str) -> list[str]:
     return [ln for ln in out.splitlines() if ln.strip()]
 
 
+def unique_by_head(repo: str, heads: list[str], base: str) -> dict[str, list[str]]:
+    """`unique_commits` for many heads from one git call; an empty list means HEAD is in `base`.
+
+    An unreadable head fails the call: it must never look merged, hence reapable.
+    """
+    if not heads:
+        return {}
+    raw = run_git(repo, ["log", "--stdin", "-z", "--no-show-signature", "--format=%H%x00%P%x00%h %s"],
+                  stdin="\n".join([*sorted(set(heads)), f"^{base}"]) + "\n").stdout
+    parts = iter(raw.split("\0")[:-1])  # NUL only: a subject may hold a carriage return
+    commits = {oid: (parents.split(), subject) for oid, parents, subject in zip(parts, parts, parts)}
+    unique = {}
+    for head in heads:
+        seen, todo = set(), [head]
+        while todo:
+            oid = todo.pop()
+            if oid in commits and oid not in seen:
+                seen.add(oid)
+                todo.extend(commits[oid][0])
+        unique[head] = [commits[oid][1] for oid in seen]
+    return unique
+
+
 def looks_r3(subjects: list[str]) -> bool:
     return any("r3" in s.lower() for s in subjects)
 
 
 DESIGN_PATHS = ("design/plans/", "design/audits/", "design/visions/", "design/mockups/")
+
+
+def _tree_entries(body: bytes, width: int) -> Optional[list[tuple[str, str, bool]]]:
+    entries, at = [], 0
+    while at < len(body):
+        mode, space, rest = body[at:].partition(b" ")
+        name, nul, _ = rest.partition(b"\0")
+        start = at + len(mode) + len(name) + 2
+        at = start + width
+        if not space or not nul or at > len(body):
+            return None
+        entries.append((name.decode("utf-8", "replace"), body[start:at].hex(), mode.lstrip(b"0") == b"40000"))
+    return entries
+
+
+def read_trees(repo: str, oids: set[str]) -> dict[str, Optional[list[tuple[str, str, bool]]]]:
+    """Entries (name, object id, is_tree) of many git trees; None for one git cannot read."""
+    todo = sorted(oids)
+    trees: dict[str, Optional[list[tuple[str, str, bool]]]] = dict.fromkeys(todo)
+    while todo:
+        cp = subprocess.run(["git", "-C", repo, "cat-file", "--batch"], capture_output=True,
+                            input=("\n".join(todo) + "\n").encode())
+        raw, pos, answered = cp.stdout, 0, 0
+        while (eol := raw.find(b"\n", pos)) >= 0:
+            header = raw[pos:eol].decode("utf-8", "replace").split()
+            pos = eol + 1
+            if len(header) == 3:
+                oid, kind, size = header[0], header[1], int(header[2])
+                body, pos = raw[pos:pos + size], pos + size + 1
+                if len(body) != size:
+                    break
+                if kind == "tree":
+                    trees[oid] = _tree_entries(body, len(oid) // 2)
+            answered += 1  # anything else is "<id> missing"
+        # A damaged object ends the batch: leave that one unread and ask for the rest.
+        todo = todo[answered + 1:] if cp.returncode else []
+    return trees
+
+
+def design_files(repo: str, roots: set[str]) -> dict[str, Optional[set[tuple[str, str]]]]:
+    """(path, object id) of every design doc under each root tree; None when any part is unreadable.
+
+    Reads whole levels at once and each distinct folder once, because most branches
+    share them: 3500 diffs did not fit the scheduled budget. "No such folder" is
+    concluded only from a parent that was read, so a missing object never looks empty.
+    """
+    wanted = {d.split("/")[1] for d in DESIGN_PATHS}
+    trees = read_trees(repo, roots)
+
+    def subtrees(oids: set[str], names: Optional[set[str]] = None) -> set[str]:
+        return {oid for o in oids for name, oid, is_tree in trees.get(o) or ()
+                if is_tree and (names is None or name in names)}
+
+    designs = subtrees(roots, {"design"})
+    trees.update(read_trees(repo, designs - trees.keys()))
+    level = folders = subtrees(designs, wanted)
+    walked: set[str] = set()  # not `trees`: a nested folder can equal some branch's root
+    while level:
+        trees.update(read_trees(repo, level - trees.keys()))
+        walked |= level
+        level = subtrees(level) - walked
+
+    listed: dict[str, Optional[set[tuple[str, str]]]] = {}
+
+    def files(oid: str) -> Optional[set[tuple[str, str]]]:
+        if oid not in listed:
+            found: Optional[set[tuple[str, str]]] = None if trees[oid] is None else set()
+            for name, child, is_tree in trees[oid] or ():
+                below = files(child) if is_tree else {("", child)}
+                if below is None:
+                    found = None
+                    break
+                found.update((f"{name}/{path}" if path else name, blob) for path, blob in below)
+            listed[oid] = found
+        return listed[oid]
+
+    for oid in folders:
+        files(oid)
+    result: dict[str, Optional[set[tuple[str, str]]]] = {}
+    for root in roots:
+        found: Optional[set[tuple[str, str]]] = None if trees[root] is None else set()
+        for name, design, is_tree in trees[root] or ():
+            if name != "design" or not is_tree:
+                continue
+            if trees[design] is None:
+                found = None
+                break
+            for folder, oid, folder_is_tree in trees[design]:
+                if folder_is_tree and folder in wanted and found is not None:
+                    below = files(oid)
+                    found = None if below is None else found | {
+                        (f"design/{folder}/{path}", blob) for path, blob in below}
+        result[root] = found
+    return result
 
 
 def orphan_design_docs(repo: str, base: str, unscanned: list[str] | None = None) -> list[dict]:
@@ -170,31 +301,43 @@ def orphan_design_docs(repo: str, base: str, unscanned: list[str] | None = None)
     Only unmerged local branches are scanned; a merged branch by definition has
     its files on base already.
     """
-    base_files = {
-        ln for ln in git_out(repo, ["ls-tree", "-r", "--name-only", base]).splitlines()
-        if ln.startswith(DESIGN_PATHS)
-    }
+    repo = top_level(repo)
+    base_files = set(run_git(repo, ["ls-tree", "-r", "-z", "--name-only", base, "--",
+                                    *DESIGN_PATHS]).stdout.split("\0"))
+    # A doc base once had with this exact content is still in base's history, so it is not
+    # at risk. The same path with other content is: base never saw what it says.
+    history: set[tuple[str, str]] = set()
+    raw = iter(run_git(repo, ["log", base, "-z", "--raw", "--no-abbrev", "--no-renames",
+                              "--no-show-signature", "--format=", "--", *DESIGN_PATHS]).stdout.split("\0"))
+    for meta in raw:
+        if meta.strip().startswith(":"):
+            _, _, old, new, _ = meta.split()
+            path = next(raw)
+            history.update({(path, old), (path, new)})
     merged = merged_branches(repo, base)
+    names = git_out(repo, ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"]).splitlines()
+    branches = [b for b in names if b and b != base.replace("origin/", "") and b not in merged]
+    if not branches:
+        return []
+    answers = run_git(repo, ["cat-file", "--batch-check=%(objectname)"],
+                      stdin="".join(f"refs/heads/{b}^{{tree}}\n" for b in branches)).stdout.splitlines()
+    roots = dict(zip(branches, ("" if a.endswith(" missing") else a for a in answers), strict=True))
+    docs = design_files(repo, {root for root in roots.values() if root})
+
     # file -> branches carrying it
     carriers: dict[str, list[str]] = {}
-    for line in git_out(repo, ["for-each-ref", "--format=%(refname:short)", "refs/heads"]).splitlines():
-        b = line.strip()
-        if not b or b == base.replace("origin/", "") or b in merged:
-            continue
-        # Only files this branch ADDS relative to base — cheap, and the ones at risk.
-        # One branch git cannot diff (no merge base, a ref rewritten by a live
-        # session mid-scan) must not take the whole report down with it: on
-        # 2026-10-17 a single exit-128 diff on Tsignal aborted the dry-run. It
-        # is recorded instead, so a skipped branch is never mistaken for clean.
-        cp = run_git(repo, ["diff", "--name-only", "--diff-filter=A", f"{base}...{b}"], check=False)
-        if cp.returncode != 0:
+    for b, root in roots.items():
+        found = docs[root] if root else None
+        # A branch git cannot read (a ref rewritten by a live session mid-scan)
+        # must not take the whole report down. It is recorded instead, so a
+        # skipped branch is never mistaken for clean.
+        if found is None:
             if unscanned is not None:
                 unscanned.append(b)
             continue
-        added = cp.stdout.strip().splitlines()
-        for f in (x.strip() for x in added if x.strip()):
-            if f.startswith(DESIGN_PATHS) and f not in base_files:
-                carriers.setdefault(f, []).append(b)
+        for path, blob in found:
+            if path not in base_files and (path, blob) not in history:
+                carriers.setdefault(path, []).append(b)
 
     return [
         {"file": f, "branches": bs, "single_ref": len(bs) == 1}
@@ -216,6 +359,11 @@ class Report:
     deploy_conflicts: list[dict] = field(default_factory=list)  # base-ahead files the primary also changed
     orphan_docs: list[dict] = field(default_factory=list)       # design docs living on unmerged branches only
     totals: dict = field(default_factory=dict)
+
+
+def _parents(path: str) -> list[str]:
+    parts = path.split("/")
+    return ["/".join(parts[:n]) for n in range(1, len(parts))]
 
 
 def deploy_plan(repo: str, base: str, primary: "Worktree") -> tuple[list[str], list[dict]]:
@@ -241,25 +389,36 @@ def deploy_plan(repo: str, base: str, primary: "Worktree") -> tuple[list[str], l
     conflicts: list[dict] = []
     if primary is None or primary.branch is None:
         return overlay, conflicts  # detached/bare primary -> cannot reason, skip
+    repo = top_level(repo)
+    head = f"refs/heads/{primary.branch}"  # a tag or folder may share the short name
     # merge-base: the last point primary and base agreed.
-    mb = run_git(repo, ["merge-base", primary.branch, base], check=False)
+    mb = run_git(repo, ["merge-base", head, base], check=False)
     if mb.returncode != 0:
         return overlay, conflicts
     mb_sha = mb.stdout.strip()
     # Files `base` changed since the merge-base (candidates to propagate forward).
-    changed = git_out(repo, ["diff", "--name-only", mb_sha, base]).splitlines()
-    for f in (ln.strip() for ln in changed if ln.strip()):
+    def names(*args: str) -> list[str]:
+        out = run_git(repo, ["diff", "--name-only", "-z", *args, "--"]).stdout
+        return [name for name in out.split("\0") if name]
+
+    changed = names(mb_sha, base)
+    differs = set(names("--no-renames", base))
+    owned = set(names("--no-renames", mb_sha, head))
+    wip = [entry[3:].rstrip("/") for entry in run_git(repo, [
+        "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all"]).stdout.split("\0") if entry]
+    # Checkout replaces a folder that is in the way, so WIP covers its parents too.
+    dirty = set(wip) | {parent for path in wip for parent in _parents(path)}
+    for f in changed:
         # 1) Idempotent: working-tree file already equals base -> already deployed.
-        if run_git(repo, ["diff", "--quiet", base, "--", f], check=False).returncode == 0:
+        if f not in differs:
             continue
         # 2) WIP guard: file has uncommitted changes in primary -> never clobber.
-        st = run_git(repo, ["status", "--porcelain", "--", f], check=False).stdout.strip()
-        if st:
+        if f in dirty or any(parent in wip for parent in _parents(f)):
             conflicts.append({"file": f, "reason": "uncommitted WIP in primary"})
             continue
         # 3) Ownership guard: primary's committed version diverged from the
         #    merge-base (the primary changed this file too) -> real merge needed.
-        if run_git(repo, ["diff", "--quiet", mb_sha, primary.branch, "--", f], check=False).returncode != 0:
+        if f in owned:
             conflicts.append({"file": f, "reason": f"primary branch '{primary.branch}' has its own change"})
             continue
         # Safe: base advanced this file, primary never touched it, not dirty.
@@ -307,23 +466,41 @@ def analyze(repo: str, base: str, protect: Optional[set[str]] = None) -> Report:
             )
 
     # ── Worktrees: classify reap vs keep vs prune ───────────────────────────
+    def is_protected(w: Worktree) -> bool:
+        return any(_contains(p, w.path) or _contains(w.path, p) for p in protect)
+
+    scan = [w for w in wts if not (w.is_primary or w.bare or w.prunable or is_protected(w))]
+    with ThreadPoolExecutor(SCAN_WORKERS) as pool:
+        statuses = dict(zip((w.path for w in scan), pool.map(lambda w: worktree_status(w.path), scan)))
+    # Heads are read after the statuses: a session that commits its changes mid-scan
+    # turns clean only together with a new head, never with the old merged one.
+    now = {w.path: w for w in parse_worktrees(repo)}
+    unique = unique_by_head(repo, [now[w.path].head for w in scan if w.path in now], base)
     for w in wts:
         if w.is_primary or w.bare:
             continue
         if w.prunable:
             r.prune_worktrees.append({"path": w.path, "reason": w.prune_reason or "dir missing"})
             continue
-        if any(_contains(p, w.path) or _contains(w.path, p) for p in protect):
+        if is_protected(w):
             r.keep_worktrees.append({
                 "path": w.path, "branch": w.branch, "head": w.head[:8],
                 "reasons": ["protected (active session / explicit --protect)"],
             })
             continue
-        ref = w.branch or w.head
-        uniq = unique_commits(repo, ref, base)
-        tracked, untracked = worktree_status(w.path)
-        merged = is_ancestor(repo, w.head, base)
+        status = statuses[w.path]
+        if w.path not in now:
+            r.keep_worktrees.append({
+                "path": w.path, "branch": w.branch, "head": w.head[:8],
+                "reasons": ["changed during the scan"],
+            })
+            continue
+        w = now[w.path]
+        uniq = unique[w.head]
+        tracked, untracked = status or (False, False)
         reasons = []
+        if status is None:
+            reasons.append("git status failed")
         if w.locked:
             reasons.append(f"locked({w.lock_reason or 'no reason'})")
         if uniq:
@@ -332,8 +509,6 @@ def analyze(repo: str, base: str, protect: Optional[set[str]] = None) -> Report:
             reasons.append("uncommitted changes")
         if untracked:
             reasons.append("untracked files")
-        if not merged and not uniq:
-            reasons.append("HEAD not in base")
         if reasons:
             r.keep_worktrees.append({
                 "path": w.path, "branch": w.branch, "head": w.head[:8],
@@ -352,8 +527,8 @@ def analyze(repo: str, base: str, protect: Optional[set[str]] = None) -> Report:
     r.orphan_docs = orphan_design_docs(repo, base, unscanned)
     if unscanned:
         r.alarms.append(
-            f"ORPHAN DOC SCAN: {len(unscanned)} branch(es) could not be diffed against "
-            f"{base} and were NOT checked for stranded docs: " + ", ".join(unscanned[:5])
+            f"ORPHAN DOC SCAN: {len(unscanned)} branch(es) could not be read "
+            f"and were NOT checked for stranded docs: " + ", ".join(unscanned[:5])
         )
     stranded = [d for d in r.orphan_docs if d["single_ref"]]
     if stranded:
@@ -457,6 +632,10 @@ def print_report(r: Report, apply: bool) -> None:
 
 def do_apply(repo: str, r: Report) -> None:
     for w in r.reap_worktrees:
+        # The report is minutes old by now; git itself re-checks only for changed files.
+        if not is_ancestor(w["path"], "HEAD", r.base):
+            print(f"  worktree remove {w['path']}: skipped, no longer merged into {r.base}")
+            continue
         cp = run_git(repo, ["worktree", "remove", w["path"]], check=False)
         print(f"  worktree remove {w['path']}: {'ok' if cp.returncode == 0 else cp.stderr.strip()}")
     if r.prune_worktrees:
@@ -488,7 +667,9 @@ def do_deploy(repo: str, r: Report, base: str) -> None:
     """
     if not r.deploy_overlay:
         return
-    cp = run_git(repo, ["checkout", base, "--", *r.deploy_overlay], check=False)
+    repo = top_level(repo)
+    # Literal: a name such as `a[1].txt` must not also match, and overwrite, `a1.txt`.
+    cp = run_git(repo, ["--literal-pathspecs", "checkout", base, "--", *r.deploy_overlay], check=False)
     if cp.returncode == 0:
         for f in r.deploy_overlay:
             print(f"  deployed {f}")
