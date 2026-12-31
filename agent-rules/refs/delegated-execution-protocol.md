@@ -22,7 +22,7 @@ emergency-off. Direct-push is exactly how a broken R3 change reaches live practi
    review -> fix SHIP-BLOCKING findings -> recheck the corrected SHA -> ready bundle PR ->
    green bundle CI and required checks on its exact head -> authorized merge -> fast-forward the
    operator's main checkout. **Never `git push` to `main` for R2/R3.**
-   Operator GO for the merge or production release covers self-merge of that scope without a separate confirmation. Before merging to `main`, require independent clearance of each exact PR head SHA, all required checks passing and green bundle CI on the exact bundle head SHA. Revalidate after any head change. No standing consent or bypass of repository protections.
+   Operator GO for the merge or production release covers self-merge of that scope without a separate confirmation. Before merging to `main`, require exact-head review clearance of each PR head SHA, all required checks passing and green bundle CI on the exact bundle head SHA. Revalidate after any head change. No standing consent or bypass of repository protections.
    Direct-push is allowed ONLY for R0 docs / CI-ignored paths (`design/**`, `*.md`).
 
 2. **Can't-open-PR fallback.** A platform whose harness cannot open a PR itself stops at a
