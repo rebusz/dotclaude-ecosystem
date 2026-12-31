@@ -71,10 +71,11 @@ Follow the current repository rules and the GitHub protections in
 `D:/dotclaude/dotclaude-ecosystem/agent-rules/core.md`. Keep changes in draft
 PRs with targeted results. Only a ready bundle runs full CI. No direct push
 for R2/R3. External workers never merge or mark PRs ready.
-Self-merge is forbidden by default. Only the Tsignal 5.0 master on shared
-`rebusz` may use the exception with explicit operator GO naming the PRs,
-independent clearance of each exact PR head SHA, all required checks passing
+Operator GO for the merge or production release covers self-merge of that
+scope without a separate confirmation. Before merging to `main`, require
+exact-head review clearance of each PR head SHA, all required checks passing
 and green bundle CI on the exact bundle head SHA. This includes R0/R1.
+Same-family model review is permitted.
 Revalidate changed heads. No standing consent, self-review or bypass.
 Verify the merged tree and fast-forward the operator checkout when authorized.
 

@@ -159,6 +159,14 @@ class ImplementationReviewPacketTests(unittest.TestCase):
             )
 
 
+# Superseded landing rules; surviving copies contradict agent-rules/core.md.
+RETIRED_MERGE_POLICY = (
+    "Self-merge is forbidden by default",
+    "independent clearance of each exact PR head SHA",
+    "operator GO naming the PRs",
+)
+
+
 class ExternalReviewWorkflowContractTests(unittest.TestCase):
     """The external-review gate, asserted as a contract rather than as prose.
 
@@ -249,26 +257,28 @@ class ExternalReviewWorkflowContractTests(unittest.TestCase):
     def test_global_policy_preserves_protected_landing_without_workflow_routing(self) -> None:
         text = (ROOT / "agent-rules" / "core.md").read_text(encoding="utf-8")
 
-        for gate in ("draft PR", "independent exact-head clearance", "required checks",
-                     "No direct pushes.", "Self-merge is forbidden by default.", "secret rejection", "$3/month"):
+        for gate in ("draft PR", "exact-head review clearance", "required checks",
+                     "Same-family model review is permitted", "No direct pushes.", "secret rejection", "$3/month"):
             with self.subTest(gate=gate):
                 self.assertIn(gate, text)
         for workflow in ("Review Workflow Routing", "/fwf", "/fwp", "/fw close", "`/audit`"):
             with self.subTest(workflow=workflow):
                 self.assertNotIn(workflow, text)
 
-    def test_shared_account_exception_is_limited_to_tsignal(self) -> None:
+    def test_merge_go_covers_self_merge_without_weakening_landing_gates(self) -> None:
         for source in ("core.md", "repos/tsignal-5.0/shared.md", "refs/delegated-execution-protocol.md"):
             text = (ROOT / "agent-rules" / source).read_text(encoding="utf-8")
-            for gate in ("The sole exception is Tsignal 5.0, where only the master using the shared `rebusz` account",
-                         "explicit operator GO naming the PRs to merge",
-                         "independent clearance of each exact PR head SHA",
+            for gate in ("Operator GO for the merge or production release covers self-merge of that scope without a separate confirmation.",
+                         "exact-head review clearance of each PR head SHA",
                          "all required checks passing", "green bundle CI on the exact bundle head SHA",
                          "Revalidate after any head change", "No standing consent or bypass"):
                 with self.subTest(source=source, gate=gate):
                     self.assertIn(gate, text)
+            for retired in RETIRED_MERGE_POLICY:
+                with self.subTest(source=source, retired=retired):
+                    self.assertNotIn(retired, text)
 
-    def test_landing_guidance_preserves_named_consent_and_independent_checks(self) -> None:
+    def test_landing_guidance_matches_core_merge_policy(self) -> None:
         paths = (
             "skills/coderpxC/SKILL.md", "skills/coderpxG/SKILL.md",
             "skills/master-agent/SKILL.md", "agy-skills/coderpxA/SKILL.md",
@@ -280,10 +290,13 @@ class ExternalReviewWorkflowContractTests(unittest.TestCase):
                 self.assertNotRegex(text.lower(), r"supervisor-model-roster|supervisor-contract|roster §0|rotation forced")
                 if rel in paths:
                     self.assertNotRegex(text.lower(), r"never self-merge|never direct-pushes and never self-merge")
-                    for gate in ("Tsignal 5.0 master", "`rebusz`", "operator GO naming the PRs",
-                                 "independent clearance of each exact PR head SHA", "all required checks passing",
-                                 "green bundle CI on the exact bundle head SHA", "R0/R1"):
+                    for gate in ("Operator GO for the merge or production release covers self-merge of that scope without a separate confirmation.",
+                                 "exact-head review clearance of each PR head SHA", "all required checks passing",
+                                 "green bundle CI on the exact bundle head SHA", "R0/R1",
+                                 "No standing consent, self-review or bypass."):
                         self.assertIn(gate, text)
+                    for retired in RETIRED_MERGE_POLICY:
+                        self.assertNotIn(retired, text)
 
     def test_codex_overlay_has_no_workflow_or_model_routing(self) -> None:
         text = (ROOT / "agent-rules" / "overlays" / "codex-global.md").read_text(encoding="utf-8")
