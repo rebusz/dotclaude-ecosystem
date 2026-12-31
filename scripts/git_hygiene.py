@@ -71,6 +71,12 @@ def is_ancestor(repo: str, ref: str, base: str) -> bool:
     return cp.returncode == 0
 
 
+def merged_branches(repo: str, base: str) -> set[str]:
+    """Local branches fully contained in `base`, in one git call instead of one per branch."""
+    return set(git_out(repo, ["for-each-ref", f"--merged={base}", "--format=%(refname:short)",
+                              "refs/heads"]).splitlines())
+
+
 def resolve_base(repo: str, prefer: str = "origin/main") -> str:
     for cand in (prefer, "main", "origin/HEAD"):
         if run_git(repo, ["rev-parse", "--verify", "--quiet", cand], check=False).returncode == 0:
@@ -168,11 +174,12 @@ def orphan_design_docs(repo: str, base: str, unscanned: list[str] | None = None)
         ln for ln in git_out(repo, ["ls-tree", "-r", "--name-only", base]).splitlines()
         if ln.startswith(DESIGN_PATHS)
     }
+    merged = merged_branches(repo, base)
     # file -> branches carrying it
     carriers: dict[str, list[str]] = {}
     for line in git_out(repo, ["for-each-ref", "--format=%(refname:short)", "refs/heads"]).splitlines():
         b = line.strip()
-        if not b or b == base.replace("origin/", "") or is_ancestor(repo, b, base):
+        if not b or b == base.replace("origin/", "") or b in merged:
             continue
         # Only files this branch ADDS relative to base — cheap, and the ones at risk.
         # One branch git cannot diff (no merge base, a ref rewritten by a live
@@ -336,13 +343,8 @@ def analyze(repo: str, base: str, protect: Optional[set[str]] = None) -> Report:
             r.reap_worktrees.append({"path": w.path, "branch": w.branch, "head": w.head[:8]})
 
     # ── Local branches fully merged into base and not checked out anywhere ───
-    for line in git_out(repo, ["for-each-ref", "--format=%(refname:short)", "refs/heads"]).splitlines():
-        b = line.strip()
-        if not b or b == base.replace("origin/", ""):
-            continue
-        if b in checked_out:
-            continue
-        if is_ancestor(repo, b, base):
+    for b in sorted(merged_branches(repo, base)):
+        if b != base.replace("origin/", "") and b not in checked_out:
             r.reap_branches.append(b)
 
     # ── Design docs stranded on a single unmerged branch ────────────────────
