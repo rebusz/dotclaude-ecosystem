@@ -3,7 +3,9 @@
 This module is deliberately separate from Work Item leases.  A Work Item does
 not own ``host:heavy``; only a named heavy consumer acquires that pool.  Child
 process supervision keeps the retained ``Popen`` handle as the authority for
-liveness and never polls WMI or a process table.
+liveness and never polls WMI or a process table. The pytest child runs inside an
+owned Job Object (Windows) or process group (POSIX), so the slot is released only
+after the whole tree is proven gone.
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from scripts.conductor_model import (
     current_utc_iso,
     parse_iso_or_expired,
 )
+from scripts.conductor_processes import ContainedProcess, ContainmentError
 from scripts.conductor_store import ConductorStore
 
 
@@ -1455,24 +1458,15 @@ class HostResourceManager:
         if lease_id:
             env[LEASE_ENV] = lease_id
         started = time.monotonic()
-        process: Optional[subprocess.Popen[str]] = None
+        contained: Optional[ContainedProcess] = None
         stdout = ""
         stderr = ""
+        completed = False
         timed_out = False
-        recovery_required = False
         lease_lost = False
-        try:
-            process = subprocess.Popen(
-                command,
-                cwd=str(pathlib.Path(cwd).resolve()),
-                env=env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                shell=False,
-            )
+
+        def record_identity(process: subprocess.Popen[str]) -> None:
+            # Runs before the suspended Windows child executes any payload.
             process_start_time: Optional[float]
             try:
                 process_start_time = psutil.Process(process.pid).create_time()
@@ -1500,28 +1494,43 @@ class HostResourceManager:
                         """,
                         (process.pid, process_start_time, current_utc_iso(), request_id),
                     )
+
+        try:
+            try:
+                contained = ContainedProcess(
+                    command,
+                    cwd=str(cwd_path),
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    on_started=record_identity,
+                )
+            except ContainmentError as exc:
+                # The constructor already cleaned up; keep its proof (or lack
+                # of one) so the `finally` below decides on evidence.
+                contained = exc.contained_process
+                raise
             sequence = 1
             while True:
                 try:
-                    stdout, stderr = process.communicate(timeout=heartbeat_interval_seconds)
+                    stdout, stderr = contained.communicate(timeout=heartbeat_interval_seconds)
                     break
                 except subprocess.TimeoutExpired:
+                    if os.name == "nt" and contained.poll() is not None:
+                        # pytest itself has exited; only a leftover descendant
+                        # still holds the output pipes. POSIX must not poll
+                        # here: reaping the leader loses the group anchor.
+                        contained.kill()
+                        stdout, stderr = self._drain_killed(contained)
+                        break
                     if time.monotonic() - started >= timeout_seconds:
                         timed_out = True
-                        process.terminate()
+                        contained.terminate()
                         try:
-                            stdout, stderr = process.communicate(timeout=10)
+                            stdout, stderr = contained.communicate(timeout=10)
                         except subprocess.TimeoutExpired:
-                            # Try the retained handle once more. If the
-                            # terminal state still cannot be observed, keep
-                            # the lease recovery-required instead of releasing
-                            # capacity while an unknown child may be alive.
-                            try:
-                                process.kill()
-                                stdout, stderr = process.communicate(timeout=10)
-                            except (OSError, subprocess.TimeoutExpired):
-                                recovery_required = True
-                                stdout, stderr = "", "child termination could not be observed"
+                            contained.kill()
+                            stdout, stderr = self._drain_killed(contained)
                         break
                     if lease_id:
                         sequence += 1
@@ -1530,31 +1539,28 @@ class HostResourceManager:
                         except Exception:
                             # The lease was fenced or released while our child
                             # ran; left alone the pytest process kept running
-                            # unattended on the host (audit C11). Take it down.
+                            # unattended on the host (audit C11). `close` below
+                            # takes the whole tree down.
                             lease_lost = True
-                            try:
-                                process.kill()
-                                process.communicate(timeout=10)
-                            except (OSError, subprocess.TimeoutExpired):
-                                recovery_required = True  # death not observed
                             raise
+            completed = True
             return {
                 **admission,
                 "classification": classification,
-                "status": "TIMEOUT" if timed_out else ("PASSED" if process.returncode == 0 else "FAILED"),
-                "exit_code": process.returncode,
+                "status": "TIMEOUT" if timed_out else ("PASSED" if contained.returncode == 0 else "FAILED"),
+                "exit_code": contained.returncode,
                 "stdout": stdout,
                 "stderr": stderr,
                 "elapsed_seconds": round(time.monotonic() - started, 3),
             }
         finally:
-            # A failed Popen before a child exists is safe to release. Once a
-            # child ran, release is still explicit and the retained handle above
-            # has observed its terminal state.
-            if recovery_required or (process is not None and process.poll() is None):
+            # Capacity is released only once the whole tree is proven gone:
+            # xdist workers and other descendants can outlive pytest itself.
+            # `contained is None` means the launch failed before a child existed.
+            if contained is not None and not contained.close():
                 self._mark_recovery(request_id, reason="PYTEST_TERMINATION_AMBIGUOUS")
             elif lease_id and lease_lost:
-                # We killed the child and observed its exit, but the request may
+                # We killed the tree and proved its exit, but the request may
                 # already be fenced -- and `release` refuses RECOVERY_REQUIRED by
                 # design, which would raise from inside this `finally` and mask
                 # the lease-lost error. Release only what is still ours.
@@ -1562,7 +1568,19 @@ class HostResourceManager:
                 if current is not None and current.state == HostResourceRequestState.ACTIVE:
                     self.release(request_id, reason="PYTEST_LEASE_LOST")
             elif lease_id:
-                self.release(request_id, reason="PYTEST_TIMEOUT" if timed_out else "PYTEST_COMPLETED")
+                self.release(
+                    request_id,
+                    reason="PYTEST_TIMEOUT" if timed_out else "PYTEST_COMPLETED" if completed else "PYTEST_ABORTED",
+                )
+
+    @staticmethod
+    def _drain_killed(contained: ContainedProcess) -> tuple[str, str]:
+        """Collect output after a kill; `close` alone decides whether the tree died."""
+        try:
+            stdout, stderr = contained.communicate(timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            return "", "child termination could not be observed"
+        return stdout or "", stderr or ""
 
     @staticmethod
     def _validate_python_executable(python_executable: str) -> pathlib.Path:
