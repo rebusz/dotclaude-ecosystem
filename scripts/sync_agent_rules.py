@@ -126,10 +126,15 @@ def _expect(path: Path, expected: Image) -> None:
 
 
 def _save(path: Path, data: bytes) -> None:
-    with path.open("xb") as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
+    handle = path.open("xb")
+    try:
+        with handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        path.unlink(missing_ok=True)  # Ours: "xb" just created it. An empty lock would look foreign.
+        raise
     if path.read_bytes() != data:
         raise SyncError(f"{path}: readback mismatch")
 
@@ -147,7 +152,11 @@ def _lock_state(path: Path, op_id: str) -> tuple[Path, bytes, str]:
 
 @contextmanager
 def _lock(path: Path, op_id: str):
-    """Take the target lock, or adopt the one this same operation left behind."""
+    """Take the target lock, or adopt the one this same operation left behind.
+
+    It is released only once the operation has a recorded outcome. Without one the
+    lock stays, as after process death, so recovery can still be run or repeated.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + LOCK_TIMEOUT_S
     while True:
@@ -169,7 +178,8 @@ def _lock(path: Path, op_id: str):
         previous = sys.exc_info()[1]
         try:
             _expect(lock, owner)
-            lock.unlink()
+            if _outcome(_operations_root() / op_id) in RESOLVED | {"incomplete"}:
+                lock.unlink()
         except (SyncError, OSError) as exc:
             detail = f"{previous}. " if previous else ""
             raise SyncError(f"{detail}Lock release failed: {exc}") from exc
@@ -735,6 +745,12 @@ def _require_recoverable(report: dict) -> None:
         raise SyncError("recovery refused, nothing written: " + "; ".join(problems))
 
 
+def _confirmed(report: dict) -> bool:
+    """The targets hold exactly what the recorded outcome says."""
+    return report["full_coverage"] and (report["outcome"], report["state"]) in {
+        ("committed", "all_generated"), ("rolled_back", "all_original")}
+
+
 def recover_operation(op_id: str, specs: list[TargetSpec]) -> dict:
     """Restore the originals of a dead operation, or refuse before the first write.
 
@@ -754,7 +770,7 @@ def recover_operation(op_id: str, specs: list[TargetSpec]) -> dict:
             if not closed or target["lock"] == "own":
                 locks[path] = stack.enter_context(_lock(path, op_id))
         if closed:
-            return first | {"recovery": "locks released"}
+            return first | {"recovery": "locks released", "confirmed": _confirmed(first)}
         report = _report(folder, specs)
         _require_recoverable(report)
         plans, issues = [], []
@@ -782,7 +798,7 @@ def recover_operation(op_id: str, specs: list[TargetSpec]) -> dict:
         _record_outcome(folder, state, recovered_from=first, result=final["targets"], issues=issues)
         if state == "incomplete":
             raise SyncError(f"{op_id}: recovery INCOMPLETE, state={final['state']}: " + " | ".join(issues))
-        return final | {"outcome": state, "recovery": "originals restored"}
+        return final | {"outcome": state, "recovery": "originals restored", "confirmed": True}
 
 
 def _rollback(changes: list[Plan], locks: dict[Path, tuple[Path, Image]]) -> list[str]:
@@ -802,6 +818,17 @@ def _rollback(changes: list[Plan], locks: dict[Path, tuple[Path, Image]]) -> lis
                 raise SyncError("recovery readback mismatch")
         except (OSError, SyncError) as exc:
             issues.append(f"{plan.path}: {exc}")
+    return issues + _sync_parents(locks)
+
+
+def _sync_parents(paths) -> list[str]:
+    """Make replacements durable before an outcome claims them."""
+    issues = []
+    for parent in sorted({path.parent for path in paths}):
+        try:
+            _sync_dir(parent)
+        except OSError as exc:
+            issues.append(f"{parent}: {exc}")
     return issues
 
 
@@ -835,8 +862,12 @@ def _commit(plans: list[Plan], sources: dict[Path, Image], source_root: Path,
                 _expect(path, expected)
             if _report(folder, specs)["state"] != "all_generated":
                 raise SyncError("postimage verification failed")
+            if issues := _sync_parents(locks):
+                raise SyncError(" | ".join(issues))
             _record_outcome(folder, "committed")
         except BaseException as exc:
+            if _outcome(folder) == "committed":  # Verified and recorded: undoing it now would contradict the record.
+                raise SyncError(f"{exc}. The operation is committed: {folder}") from exc
             issues = _rollback(changes, locks)
             _record_outcome(folder, "incomplete" if issues else "rolled_back", error=str(exc), issues=issues)
             state = "INCOMPLETE: " + " | ".join(issues) if issues else "complete"
@@ -1007,7 +1038,8 @@ def _print_report(report: dict, as_json: bool) -> None:
         print(json.dumps(report, indent=2))
         return
     print(" ".join(f"{key}={report[key]}" for key in (
-        "operation", "state", "outcome", "full_coverage", "blocking", "owner_process", "recovery", "error",
+        "operation", "state", "outcome", "full_coverage", "blocking", "owner_process", "recovery",
+        "confirmed", "error",
     ) if key in report))
     for target in report["targets"]:
         print(" ".join([f"{target['name']}:"] + [f"{key}={target[key]}" for key in (
@@ -1043,7 +1075,8 @@ def main(argv: list[str] | None = None) -> int:
             action = recover_operation if args.recover_operation else inspect_operation
             report = action(op_id, specs)
             _print_report(report, args.json)
-            return 3 if args.inspect_operation and report["blocking"] else 0
+            done = report["confirmed"] if args.recover_operation else not report["blocking"]
+            return 0 if done else 3
         results = sync_batch(specs, source_root, init=args.init_managed_blocks,
                              write=write, show_diff=show_diff, manifest=args.expect_manifest)
 

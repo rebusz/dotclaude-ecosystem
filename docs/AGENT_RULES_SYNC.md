@@ -55,7 +55,8 @@ python -I -B scripts/sync_agent_rules.py --check --expect-manifest reviewed.json
 
 Code 0 means the requested operation succeeded within the reported scope.
 Code 2 reports drift. Code 3 reports an inspected operation that is not a
-confirmed deployment. Code 1 reports a validation or I/O failure, a refused
+confirmed deployment, or a recovery whose targets do not match the recorded
+outcome. Code 1 reports a validation or I/O failure, a refused
 write or a refused recovery. Keep old and new evidence. A hash match
 cannot verify client loading, review independence, ownership or CI.
 
@@ -70,15 +71,17 @@ Before taking a lock or replacing a file, `--write` creates
 - `NNNN.bak`: the original bytes. A missing file and an empty file both have an
   empty backup. `existed` tells them apart.
 - `outcome-NNNN.json`: `committed`, `rolled_back` or `incomplete`, written last.
-  No outcome means the process died.
+  No outcome means the process died or could not write one, for example on a
+  full disk.
 - `owner.lock`: held by the operating system while the owner process lives.
 
 Records hold full copies of instruction files. Keep them private. They are not
 deleted automatically.
 
 Each replacement is atomic, but there is no cross-file transaction. A caught
-failure rolls back in reverse order under the locks. Process death leaves the
-locks and an unresolved record, and `--write` then refuses every selection that
+failure rolls back in reverse order under the locks. The locks are released only
+after an outcome is recorded. Process death, or a failure that also prevents
+recording, leaves the locks and an unresolved record, and `--write` then refuses every selection that
 shares a target with that operation.
 
 ## Inspect
@@ -122,6 +125,12 @@ restores the originals, records the outcome and releases only its own locks. It
 can be repeated if it is interrupted. For an operation that already has a
 `committed` or `rolled_back` outcome it keeps the content and only releases
 leftover locks.
+
+Code 0, with `"confirmed": true`, means every target matches the outcome: the
+generated content after `committed`, the originals after `rolled_back`. Code 3
+means the locks were released but the content differs, so inspect the operation.
+`"blocking"` keeps its meaning from inspection: it is true after a rollback,
+because nothing is deployed.
 
 - A `diverged` target belongs to its editor. Save that work elsewhere, put back
   the original bytes with its owner, then recover and reapply the edit.

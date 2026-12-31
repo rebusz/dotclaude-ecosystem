@@ -204,6 +204,100 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(self.recover(op), 0, self.err.getvalue())
         self.assert_originals(op)
 
+    def full_disk(self, after):
+        """Every durable write fails once `after` replacements are done."""
+        real, done = os.fsync, []
+        replace = os.replace
+
+        def fsync(fd):
+            if len(done) >= after:
+                raise OSError(28, "No space left on device")
+            real(fd)
+
+        def counted(src, dst):
+            replace(src, dst)
+            done.append(dst)
+
+        return patch.multiple(sar.os, fsync=fsync, replace=counted)
+
+    def test_full_disk_during_write_can_be_recovered_later(self):
+        with self.full_disk(1):
+            self.assertEqual(self.cli("--write", "--init-managed-blocks"), 1)
+        op, = (p.name for p in self.ops.iterdir())
+        report, states = self.inspect(op)
+        self.assertEqual((report["outcome"], states["alpha"]), ("interrupted", "generated"))
+        self.assertEqual({t["lock"] for t in report["targets"]}, {"own"})
+        self.assertEqual(self.cli("--write", "--init-managed-blocks"), 1)
+        self.assertEqual(self.recover(op), 0, self.err.getvalue())
+        self.assert_originals(op)
+
+    def test_caught_failure_during_recovery_can_be_repeated(self):
+        for name, fault in (
+            ("full disk", self.full_disk(0)),
+            ("ctrl-c", patch.object(sar, "_rollback", side_effect=KeyboardInterrupt)),
+        ):
+            with self.subTest(name):
+                op = self.crash("74")
+                with fault, contextlib.suppress(KeyboardInterrupt):
+                    self.assertEqual(self.recover(op), 1)
+                self.assertEqual(self.inspect(op)[0]["outcome"], "interrupted")
+                self.assertEqual(self.recover(op), 0, self.err.getvalue())
+                self.assert_originals(op)
+
+    def test_edit_between_recovery_checks_keeps_the_locks(self):
+        op = self.crash("74")
+        installed, real, calls = self.alpha.read_bytes(), sar._report, []
+
+        def edited(*args):
+            calls.append(args)
+            if len(calls) == 2:
+                self.alpha.write_bytes(b"concurrent")
+            return real(*args)
+
+        with patch.object(sar, "_report", side_effect=edited):
+            self.assertEqual(self.recover(op), 1)
+        self.assertIn("alpha: diverged", self.err.getvalue())
+        self.assertEqual(len(self.locks()), 3)
+        self.alpha.write_bytes(installed)
+        self.assertEqual(self.recover(op), 0, self.err.getvalue())
+        self.assert_originals(op)
+
+    def test_full_disk_never_leaves_an_empty_lock(self):
+        with (patch.object(sar.os, "fsync", side_effect=OSError(28, "No space left on device")),
+              self.assertRaises(OSError)):
+            with sar._lock(self.alpha, "op"):
+                pass
+        self.assertFalse(self.locks())
+
+    def test_recovery_is_not_confirmed_when_content_contradicts_the_outcome(self):
+        for name, content in (("original", ALPHA), ("diverged", b"foreign edit")):
+            with self.subTest(name):
+                self.alpha.write_bytes(ALPHA)
+                self.empty.write_bytes(b"")
+                self.missing.unlink(missing_ok=True)
+                op = self.crash("75")
+                self.alpha.write_bytes(content)
+                self.assertEqual(self.recover(op, "--json"), 3, self.err.getvalue())
+                self.assertFalse(json.loads(self.out.getvalue())["confirmed"])
+                self.assertEqual(self.alpha.read_bytes(), content)
+                self.assertFalse(self.locks())
+        (self.ops / op / "0000.bak").write_bytes(b"tampered")
+        self.assertEqual(self.recover(op), 3)
+
+    def test_interrupt_after_the_commit_record_keeps_the_commit(self):
+        record = sar._record_outcome
+
+        def interrupted(*args, **kwargs):
+            record(*args, **kwargs)
+            raise KeyboardInterrupt
+
+        with patch.object(sar, "_record_outcome", side_effect=interrupted):
+            self.assertEqual(self.cli("--write", "--init-managed-blocks"), 1)
+        self.assertIn("is committed", self.err.getvalue())
+        op, = (p.name for p in self.ops.iterdir())
+        self.inspect(op, code=0)
+        self.assertFalse(self.locks())
+
     def test_later_foreign_edit_blocks_recovery(self):
         op = self.crash("72")
         self.alpha.write_bytes(self.alpha.read_bytes() + b"later work\r\n")
