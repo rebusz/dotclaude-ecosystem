@@ -120,7 +120,8 @@ Full contract, defaults and refusals: `D:/APPS/_shared/coderpx/DISPATCHERS.md`.
 - R1 continues automatically.
 - R2/R3 requires one operator GO unless this invocation already carries a valid
   standing GO for the exact scope. It covers implementation, in-scope fixes,
-  exact-head review, PR and CI. Standing GO never grants self-merge authority.
+  exact-head review, PR and CI. Standing GO for implementation never grants
+  self-merge authority; that needs operator GO for the merge or production release.
 
 It never covers broker submit/modify/cancel, real-money/Combine arming,
 production deploy, destructive action, or scope expansion.
