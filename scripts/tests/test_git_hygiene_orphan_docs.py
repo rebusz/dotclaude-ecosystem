@@ -61,7 +61,7 @@ def test_only_docs_that_base_never_had_are_reported(tmp_path: Path) -> None:
 
 
 def test_an_unreadable_branch_is_reported_unscanned_and_the_rest_still_scanned(
-        tmp_path: Path, monkeypatch) -> None:
+        tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     for branch in ("bad", "good"):
         _git(repo, "checkout", "-q", "-b", branch, "main")
@@ -69,14 +69,9 @@ def test_an_unreadable_branch_is_reported_unscanned_and_the_rest_still_scanned(
     _git(repo, "checkout", "-q", "main")
     bad_tree = subprocess.run(["git", "-C", str(repo), "rev-parse", "bad:design/plans"],
                               check=True, capture_output=True, text=True).stdout.strip()
-    real = git_hygiene.run_git
-
-    def run_git(path, args, check=True, stdin=None):
-        if args[0] == "ls-tree" and args[-1] == bad_tree:
-            return subprocess.CompletedProcess(args, 128, "", "fatal: not a tree object")
-        return real(path, args, check, stdin)
-
-    monkeypatch.setattr(git_hygiene, "run_git", run_git)
+    lost = repo / ".git" / "objects" / bad_tree[:2] / bad_tree[2:]
+    lost.chmod(0o666)
+    lost.unlink()
     report = git_hygiene.analyze(str(repo), "main")
 
     assert [d["file"] for d in report.orphan_docs] == ["design/plans/good.md"]
@@ -106,3 +101,55 @@ def test_deploy_plan_overlays_only_files_the_primary_left_alone(tmp_path: Path) 
         "dirty": "uncommitted WIP in primary",
         "owned": "primary branch 'live' has its own change",
     }
+
+
+def test_a_doc_rewritten_after_base_dropped_it_is_reported_from_any_folder(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "sub").mkdir()
+    (repo / "sub" / "x").write_text("x", encoding="utf-8")
+    _git(repo, "rm", "-q", "design/plans/retired.md")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "retire")
+    _git(repo, "checkout", "-q", "-b", "again")
+    (repo / "design" / "plans" / "retired.md").write_text("new words", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "rewrite")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "tag", "again", "main")
+
+    unscanned: list[str] = []
+    docs = git_hygiene.orphan_design_docs(str(repo / "sub"), "main", unscanned)
+
+    assert unscanned == []
+    assert [d["file"] for d in docs] == ["design/plans/retired.md"]
+
+
+def test_deploy_never_overwrites_work_it_was_not_asked_about(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    (repo / "sub").mkdir()
+    for name in ("a[1].txt", "a1.txt", "a.txt", "sub/a.txt"):
+        (repo / name).write_text("old", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "files")
+    _git(repo, "branch", "sub")  # a branch named like a folder
+    for name in ("a[1].txt", "a.txt", "folder"):
+        (repo / name).write_text("base", encoding="utf-8")
+    (repo / "nested").mkdir()
+    (repo / "nested" / "f").write_text("base", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "advance")
+    _git(repo, "checkout", "-q", "sub", "--")
+    work = [repo / "a1.txt", repo / "sub" / "a.txt", repo / "folder" / "notes", repo / "nested" / "f"]
+    (repo / "nested").mkdir(exist_ok=True)
+    _git(repo / "nested", "init", "-q")
+    for path in work:
+        path.parent.mkdir(exist_ok=True)
+        path.write_text("wip", encoding="utf-8")
+
+    report = git_hygiene.analyze(str(repo / "sub"), "main")
+    git_hygiene.do_deploy(str(repo / "sub"), report, "main")
+
+    assert report.deploy_overlay == ["a.txt", "a[1].txt"]
+    assert {c["file"] for c in report.deploy_conflicts} == {"folder", "nested/f"}
+    assert [path.read_text(encoding="utf-8") for path in work] == ["wip"] * 4
+    assert [(repo / name).read_text(encoding="utf-8") for name in report.deploy_overlay] == ["base"] * 2
