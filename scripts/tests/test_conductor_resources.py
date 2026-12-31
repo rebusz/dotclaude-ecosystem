@@ -284,10 +284,11 @@ def test_real_pytest_timeout_releases_capacity(manager: HostResourceManager, tmp
 
 
 _SPAWN_GRANDCHILD = (
-    "import pathlib, subprocess, sys, time\n"
+    "import pathlib, psutil, subprocess, sys, time\n"
     "def test_leaves_grandchild():\n"
     "    child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])\n"
-    "    pathlib.Path({pid_file!r}).write_text(str(child.pid))\n"
+    "    started = psutil.Process(child.pid).create_time()\n"
+    "    pathlib.Path({pid_file!r}).write_text(f'{{child.pid}} {{started!r}}')\n"
     "    time.sleep({sleep})\n"
 )
 
@@ -310,8 +311,11 @@ def _run_with_grandchild(manager: HostResourceManager, tmp_path: pathlib.Path, *
         # Windows may still list an already terminated pid for a moment, so give
         # it time to vanish; an untouched grandchild would sleep far longer.
         try:
-            survivor = psutil.Process(int(pid_file.read_text()))
-            alive = bool(psutil.wait_procs([survivor], timeout=5)[1])
+            pid, started = pid_file.read_text().split()
+            survivor = psutil.Process(int(pid))
+            # A reused pid is someone else's process: never wait for it or kill it.
+            alive = survivor.create_time() == float(started)
+            alive = alive and bool(psutil.wait_procs([survivor], timeout=5)[1])
             alive = alive and survivor.status() != psutil.STATUS_ZOMBIE
         except psutil.NoSuchProcess:
             alive = False
@@ -378,8 +382,10 @@ def test_failed_identity_registration_never_runs_pytest_and_frees_the_slot(
 ):
     from scripts.conductor_processes import ContainmentError
 
+    marker = tmp_path / "pytest_ran"
     test_file = tmp_path / "test_ok_resource.py"
-    test_file.write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+    test_file.write_text(f"import pathlib\npathlib.Path({str(marker)!r}).touch()\ndef test_ok():\n    assert True\n",
+                         encoding="utf-8")
     with patch("scripts.conductor_resources.psutil.Process", side_effect=RuntimeError("identity unavailable")):
         with pytest.raises(ContainmentError):
             manager.run_bounded_pytest(
@@ -394,6 +400,7 @@ def test_failed_identity_registration_never_runs_pytest_and_frees_the_slot(
     status = manager.status()
     assert status["active_units"] == 0
     if os.name == "nt":
+        assert not marker.exists()
         # POSIX cannot prove the group identity without psutil, so it may keep custody.
         assert status["recovery_required"] == 0
 
