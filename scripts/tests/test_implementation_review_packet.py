@@ -284,9 +284,10 @@ class ExternalReviewWorkflowContractTests(unittest.TestCase):
             "skills/master-agent/SKILL.md", "agy-skills/coderpxA/SKILL.md",
             "agy-skills/fwa/SKILL.md", "commands/fwf.md", "commands/fwp.md",
         )
-        for rel in (*paths, "agent-rules/refs/token-budget-protocol.md"):
+        for rel in (*paths, "agent-rules/refs/token-budget-protocol.md", "skills/coderpxG/references/vertex-ai.md"):
             with self.subTest(source=rel):
                 text = " ".join((ROOT / rel).read_text(encoding="utf-8").split())
+                self.assertNotRegex(text.lower(), r"strict family independence|(other|different)-family review")
                 self.assertNotRegex(text.lower(), r"supervisor-model-roster|supervisor-contract|roster §0|rotation forced")
                 if rel in paths:
                     self.assertNotRegex(text.lower(), r"never self-merge|never direct-pushes and never self-merge")

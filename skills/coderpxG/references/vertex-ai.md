@@ -35,5 +35,6 @@ reservation, response evidence, no retry, replacement or fallback.
 
 ## Review gate and policy boundaries
 
-Require independent different-family review of exact locally applied head via
-`dispatch.py lane review` before landing.
+Require independent review of the exact locally applied head via
+`dispatch.py lane review` before landing. The reviewer must not have written the
+change. Same-family review is permitted; another family is optional.

@@ -137,13 +137,12 @@ installed ordinary-router receipt identifies the served Vertex lane,
   Supervised work goes through `dispatch.py lane` with a supported role.
   There is no automatic reorder of the outward chain.
 - **Review selector**: Use candidate review selector `review: vertex_gemini` if
-  qualified against a producer of another family. Strict family independence
-  applies: no Gemini family reviewer for a Gemini producer even if different
-  transport; Vertex may review a verified independent non-Gemini producer.
+  qualified. The reviewer must be a fresh session that did not write the change.
+  Same-family review is permitted; a reviewer from another family is optional.
 - **Local application and verification**: Because Vertex has no local access,
   agy verifies the base, applies the returned file or patch in its owned
   worktree, and runs the component suite, then routes the exact applied head to
-  an independent other-family reviewer.
+  an independent reviewer that did not write it.
 - **Packet and stream handling**: Use normal scan on the rendered outbound
   packet and attachments and reject unsafe packets before sending. If SSE stops
   after a possible submit without confirmed completion, keep the original attempt

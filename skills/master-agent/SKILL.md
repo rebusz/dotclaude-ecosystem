@@ -70,7 +70,8 @@ recorded escalation reason), Antigravity
 Terra. Claude CLI, Codex CLI, standalone GLM CLI, and nested CLI tournament
 synthesis are excluded. The selected command owns the entire
 lifecycle through exact-head `review`, in-scope fixes, draft PR, bundle CI and authorized landing.
-Standing GO does not grant self-merge authority.
+Standing GO for implementation does not grant self-merge authority; that needs
+operator GO for the merge or production release.
 
 Follow the current repository rules and the GitHub protections in
 `D:/dotclaude/dotclaude-ecosystem/agent-rules/core.md`. Keep changes in draft
