@@ -82,13 +82,15 @@ class RecoveryTests(unittest.TestCase):
         self.ops = self.root / "home/.claude/state/agent-rules-ops"
 
     def crash(self, mode, *args):
+        known = set(self.ops.glob("*/operation.json"))
         env = os.environ | {"HOME": str(self.root / "home"), "USERPROFILE": str(self.root / "home")}
         done = subprocess.run(
             [sys.executable, "-B", __file__, mode, str(self.root),
              *(args or ("--write", "--init-managed-blocks"))],
             env=env, capture_output=True, text=True, timeout=60, check=False)
         self.assertEqual(done.returncode, int(mode), done.stderr)
-        return max(p.parent.name for p in self.ops.glob("*/operation.json"))
+        # Ids from the same second do not sort by age, so return the one that is new.
+        return next((p.parent.name for p in self.ops.glob("*/operation.json") if p not in known), None)
 
     def cli(self, *args):
         self.out, self.err = io.StringIO(), io.StringIO()
