@@ -16,6 +16,35 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import sync_agent_rules as sar
 
 
+@contextlib.contextmanager
+def disposable(root):
+    """Redirect home and fail loudly if a target or state path leaves the root."""
+    root = Path(root).resolve()
+    escaped = []
+
+    def inside(path):
+        if not Path(path).resolve().is_relative_to(root):
+            escaped.append(str(path))
+            raise AssertionError(f"outside the disposable root: {path}")
+
+    operations_root, lock = sar._operations_root, sar._lock
+
+    def checked_root():
+        inside(operations_root())
+        return operations_root()
+
+    def checked_lock(path, op_id):
+        inside(path)
+        return lock(path, op_id)
+
+    with (patch.object(sar.Path, "home", return_value=root / "home"),
+          patch.object(sar, "_operations_root", checked_root),
+          patch.object(sar, "_lock", checked_lock)):
+        yield
+    if escaped:  # The code under test may have turned the first error into an exit code.
+        raise AssertionError(f"outside the disposable root: {escaped}")
+
+
 class BatchTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -33,8 +62,8 @@ class BatchTests(unittest.TestCase):
             self.specs.append(sar.TargetSpec(name, path, (Path("core.md"),)))
         self.a, self.b, self.c = (s.path for s in self.specs)
         self.before = [s.path.read_bytes() for s in self.specs]
-        self.backups = self.root / "agent-rules-backups"
-        self.enterContext(patch.object(sar.tempfile, "gettempdir", return_value=str(self.root)))
+        self.backups = self.root / "home/.claude/state/agent-rules-ops"
+        self.enterContext(disposable(self.root))
         self.enterContext(patch.object(sar, "target_specs", side_effect=lambda *a: self.specs[:]))
         self.gate = self.enterContext(patch.object(sar, "validate_source_root"))
         self.out, self.err = io.StringIO(), io.StringIO()
@@ -84,7 +113,7 @@ class BatchTests(unittest.TestCase):
 
     def test_manifest_records_both_raw_hashes_and_preserves_manual_bytes(self):
         self.assertEqual(self.cli("--write"), 0)
-        index, = self.backups.rglob("manifest.json")
+        index, = self.backups.rglob("operation.json")
         records = json.loads(index.read_text(encoding="utf-8"))["targets"]
         self.assertEqual(len(records), 3)
         for record, spec, original in zip(records, self.specs, self.before, strict=True):
@@ -98,7 +127,7 @@ class BatchTests(unittest.TestCase):
             self.assertEqual(original.split(sar.END.encode())[1], after.split(sar.END.encode())[1])
             self.assertNotIn(b"\n", after.replace(b"\r\n", b""))
         self.assertEqual(self.cli("--write"), 0)
-        self.assertEqual([index], list(self.backups.rglob("manifest.json")))
+        self.assertEqual([index], list(self.backups.rglob("operation.json")))
 
     def test_missing_and_empty_recover_differently(self):
         self.a.unlink()
@@ -107,7 +136,7 @@ class BatchTests(unittest.TestCase):
             self.assertEqual(self.cli("--write", "--init-managed-blocks"), 1)
         self.assertFalse(self.a.exists())
         self.assertEqual(self.b.read_bytes(), b"")
-        index, = self.backups.rglob("manifest.json")
+        index, = self.backups.rglob("operation.json")
         records = json.loads(index.read_text(encoding="utf-8"))["targets"]
         self.assertFalse(records[0]["existed"])
         self.assertIsNone(records[0]["before_sha256"])
@@ -125,7 +154,7 @@ class BatchTests(unittest.TestCase):
 
     def test_corrupt_backup_is_not_installed(self):
         def corrupt():
-            index, = self.backups.rglob("manifest.json")
+            index, = self.backups.rglob("operation.json")
             records = json.loads(index.read_text(encoding="utf-8"))["targets"]
             (index.parent / records[1]["backup"]).write_bytes(b"tampered")
 
@@ -142,7 +171,8 @@ class BatchTests(unittest.TestCase):
             with patch.object(sar, "LOCK_TIMEOUT_S", 0):
                 self.assertEqual(self.cli("--write"), 1)
             self.assertEqual(lock.read_bytes(), b"owned")
-            self.assertFalse(self.backups.exists())
+            outcome, = self.backups.rglob("outcome-*.json")
+            self.assertEqual(json.loads(outcome.read_text(encoding="utf-8"))["state"], "rolled_back")
             self.assertEqual([s.path.read_bytes() for s in self.specs], self.before)
         finally:
             lock.unlink()
@@ -162,7 +192,7 @@ class BatchTests(unittest.TestCase):
         save = sar._save
 
         def fail(path, data):
-            if path.name == "manifest.json":
+            if path.name.startswith("operation.json"):
                 self.assertEqual(len(list(self.backups.rglob("*.bak"))), 3)
                 raise OSError("disk full")
             save(path, data)
@@ -187,7 +217,8 @@ class BatchTests(unittest.TestCase):
 
         self.gate.side_effect = change
         self.assertEqual(self.cli("--write"), 1)
-        self.assertFalse(self.backups.exists())
+        outcome, = self.backups.rglob("outcome-*.json")
+        self.assertEqual(json.loads(outcome.read_text(encoding="utf-8"))["state"], "rolled_back")
         self.assertEqual([s.path.read_bytes() for s in self.specs], self.before)
 
     def test_duplicate_selection_writes_once_conflicting_selection_refused(self):
@@ -215,7 +246,7 @@ class BatchTests(unittest.TestCase):
         self.a.write_bytes(self.before[0])
         self.assertEqual(self.cli("--write", "--expect-manifest", str(manifest)), 2)
         self.assertEqual(self.a.read_bytes(), self.before[0])
-        self.assertEqual(len(list(self.backups.rglob("manifest.json"))), 1)
+        self.assertEqual(len(list(self.backups.rglob("operation.json"))), 1)
 
     def test_missing_manifest_entry_or_malformed_manifest_refused(self):
         manifest = self.root / "pins.json"
@@ -224,33 +255,6 @@ class BatchTests(unittest.TestCase):
         manifest.write_text("{", encoding="utf-8")
         self.assertEqual(self.cli("--write", "--expect-manifest", str(manifest)), 1)
         self.assertFalse(self.backups.exists())
-
-    def test_verify_standalone_recognizes_all_states_and_tampering(self):
-        self.assertEqual(self.cli("--write"), 0)
-        index, = self.backups.rglob("manifest.json")
-        verify = ("--verify-backup", str(index.parent))
-        self.assertEqual(self.cli(*verify), 0)
-        self.assertIn("current=generated", self.out.getvalue())
-        self.a.write_bytes(self.before[0])
-        self.b.write_bytes(b"later work")
-        self.assertEqual(self.cli(*verify), 2)
-        self.assertIn("current=original", self.out.getvalue())
-        self.assertIn("current=diverged", self.out.getvalue())
-        self.assertEqual(self.b.read_bytes(), b"later work")
-        self.assertEqual(self.cli(*verify, "--target", "alpha"), 1)
-        record = json.loads(index.read_text(encoding="utf-8"))["targets"][0]
-        (index.parent / record["backup"]).write_bytes(b"corrupt")
-        self.assertEqual(self.cli(*verify), 1)
-        self.assertIn("corrupt backup", self.err.getvalue())
-
-    def test_verify_never_follows_an_arbitrary_manifest_path(self):
-        self.assertEqual(self.cli("--write"), 0)
-        index, = self.backups.rglob("manifest.json")
-        manifest = json.loads(index.read_text(encoding="utf-8"))
-        manifest["targets"][0]["backup"] = str(self.a)
-        index.write_text(json.dumps(manifest), encoding="utf-8")
-        self.assertEqual(self.cli("--verify-backup", str(index.parent)), 1)
-        self.assertIn("outside selection", self.err.getvalue())
 
     def test_race_while_staging_aborts_without_clobbering_either_owner(self):
         original = sar.tempfile.mkstemp
@@ -268,13 +272,13 @@ class BatchTests(unittest.TestCase):
 
     def test_foreign_creation_survives_before_missing_target_install(self):
         self.b.unlink()
-        link = os.link
+        install = sar._install_new
 
         def create(tmp, dst):
-            Path(dst).write_bytes(b"new file")
-            return link(tmp, dst)
+            dst.write_bytes(b"new file")
+            return install(tmp, dst)
 
-        with patch.object(sar.os, "link", side_effect=create):
+        with patch.object(sar, "_install_new", side_effect=create):
             self.assertEqual(self.cli("--write", "--init-managed-blocks"), 1)
         self.assertEqual(self.a.read_bytes(), self.before[0])
         self.assertEqual(self.b.read_bytes(), b"new file")
@@ -288,19 +292,20 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(self.a.read_bytes(), self.before[0])
 
     def test_post_install_fault_recovers_all_installed_files(self):
-        verify = sar.verify_backups
+        verify = sar._report
 
         def readback(folder, specs):
-            states = verify(folder, specs)
-            if "generated" in states.values():
+            report = verify(folder, specs)
+            if report["state"] == "all_generated":
                 raise OSError("post-install verification error")
-            return states
+            return report
 
-        with patch.object(sar, "verify_backups", side_effect=readback):
+        with patch.object(sar, "_report", side_effect=readback):
             self.assertEqual(self.cli("--write"), 1)
         self.assertEqual([s.path.read_bytes() for s in self.specs], self.before)
-        index, = self.backups.rglob("manifest.json")
-        self.assertEqual(set(verify(index.parent, self.specs).values()), {"original"})
+        index, = self.backups.rglob("operation.json")
+        report = verify(index.parent, self.specs)
+        self.assertEqual((report["state"], report["outcome"]), ("all_original", "rolled_back"))
 
     def test_group_reports_all_missing_blocks_without_initializing_them(self):
         self.a.write_bytes(b"manual A")

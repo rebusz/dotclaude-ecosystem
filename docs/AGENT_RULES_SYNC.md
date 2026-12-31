@@ -3,8 +3,9 @@
 The Git-tracked `agent-rules/` directory is the source of managed instruction
 blocks. Use the reviewed repository copy of `scripts/sync_agent_rules.py`.
 An older file in a per-user scripts directory can miss the Git source gate,
-backup validation or batch recovery. Verify the checkout and the script before use.
-
+operation records or recovery. Every run prints the path and SHA-256 of the
+script that is executing on stderr (unless `--quiet`), and each operation record
+stores both. Compare them with the reviewed commit before use.
 
 ## Layout
 
@@ -53,41 +54,83 @@ python -I -B scripts/sync_agent_rules.py --check --expect-manifest reviewed.json
 ```
 
 Code 0 means the requested operation succeeded within the reported scope.
-Code 2 reports drift or a divergent current file in backup verification. Code 1
-reports a validation or I/O failure. Keep old and new evidence. A hash match
+Code 2 reports drift. Code 3 reports an inspected operation that is not a
+confirmed deployment. Code 1 reports a validation or I/O failure, a refused
+write or a refused recovery. Keep old and new evidence. A hash match
 cannot verify client loading, review independence, ownership or CI.
 
-## Recovery
+## Operation record
 
-Before replacing a file the CLI checks committed sources in the canonical Git
-worktree family, renders the entire selection, validates all markers and limits,
-locks targets in a stable order and verifies a private batch of raw preimages.
-The backup folder under the system temporary directory contains one manifest
-and one uniquely named file per changed path. The manifest records existence
-separately from an empty file, POSIX mode, path and both SHA-256 digests.
-Keep it private. Temporary storage may expire. Retain the evidence separately
-if recovery must survive cleanup.
+Before taking a lock or replacing a file, `--write` creates
+`~/.claude/state/agent-rules-ops/<operation id>/` and prints its id:
 
-Each replacement is atomic. A caught failure triggers reverse recovery while
-the locks are held. The writer checks identity, time, bytes and lock ownership.
-It reports incomplete recovery when it detects another edit, a missing lock
-or an invalid backup. It cannot enforce cooperation from external editors in
-the final interval between checking a path and replacing it. Quiesce other
-writers before installation. There is no cross-file crash transaction. File
-contents and ordinary modes are covered. ACLs, alternate streams and other
-filesystem metadata need their own protection.
+- `operation.json`: every selected target (changed or not) with canonical path,
+  existence, mode and SHA-256 before and after, plus the script path and hash,
+  source commit and hashes, reviewed manifest hash, and owner.
+- `NNNN.bak`: the original bytes. A missing file and an empty file both have an
+  empty backup. `existed` tells them apart.
+- `outcome-NNNN.json`: `committed`, `rolled_back` or `incomplete`, written last.
+  No outcome means the process died.
+- `owner.lock`: held by the operating system while the owner process lives.
 
-After interruption, keep the locks and identify the owner. Read the evidence
-using the same allowed target selection and the batch folder from the output.
+Records hold full copies of instruction files. Keep them private. They are not
+deleted automatically.
+
+Each replacement is atomic, but there is no cross-file transaction. A caught
+failure rolls back in reverse order under the locks. Process death leaves the
+locks and an unresolved record, and `--write` then refuses every selection that
+shares a target with that operation.
+
+## Inspect
 
 ```powershell
-python -I -B scripts/sync_agent_rules.py --verify-backup $batchFolder @targets
+python -I -B scripts/sync_agent_rules.py --inspect-operation $id --json @targets
 ```
 
-The check compares each backup to its recorded original and classifies current
-content as `original`, `generated` or `diverged`. It never takes write paths
-from a manifest. A digest provides consistency only. Verify provenance and
-ownership separately. For interrupted operations, rehearse restoration on
-copies first. Preserve diverged or disputed paths for their owner. After an
-authorized manual recovery, verify the original bytes or original absence,
-then repeat the managed and full-file checks. Never remove an active lock.
+Inspection changes nothing. Use the same target selection as the write.
+
+| State | Meaning |
+|---|---|
+| `all_original` / `all_generated` | Every target matches the recorded bytes before / after |
+| `partial` | A mix of the two, or a file with two names |
+| `diverged` | Someone changed a target after the operation |
+| `undetermined` | A target is outside the selection, unreadable or has unexplained names, or the evidence is damaged |
+
+Code 0 requires `all_generated`, a `committed` outcome and full coverage.
+Everything else is code 3 with `"blocking": true`. Matching bytes without an
+outcome do not confirm a deployment.
+
+A target in state `linked` shares one file with its staging name because the
+process died between creating the link and removing that name. The report gives
+the file id, link count and the origin of each name. Only POSIX installs can
+stop there. Windows installs a missing target with a rename.
+
+## Recover
+
+Rehearse on copies first. Agree a window in which nobody edits the targets.
+The tool checks again right before each replacement, but it cannot stop an
+external editor in the remaining instant.
+
+```powershell
+python -I -B scripts/sync_agent_rules.py --recover-operation $id --edits-paused @targets
+```
+
+Recovery writes nothing unless the owner process is gone, the host matches, all
+targets are selected, the locks belong to this operation, the backups match
+their hashes and every target holds its original or generated content. It then
+restores the originals, records the outcome and releases only its own locks. It
+can be repeated if it is interrupted. For an operation that already has a
+`committed` or `rolled_back` outcome it keeps the content and only releases
+leftover locks.
+
+- A `diverged` target belongs to its editor. Save that work elsewhere, put back
+  the original bytes with its owner, then recover and reapply the edit.
+- Staging files (`.<name>.<operation id>.*.tmp`) are reported and never removed,
+  including the second name of a `linked` target. Remove them by hand once the
+  outcome is recorded.
+- A lock that is foreign, empty or missing stops recovery. Identify its owner.
+  Never remove an active lock.
+- Directories created for a missing target stay.
+- ACLs, alternate streams and other filesystem metadata are not covered.
+- Older copies of the script do not read these records. Do not run them while an
+  operation is unresolved.
