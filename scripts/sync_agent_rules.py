@@ -19,6 +19,8 @@ import difflib
 import hashlib
 import json
 import os
+import platform
+import re
 import secrets
 import stat
 import subprocess
@@ -33,6 +35,13 @@ END = "<!-- END AGENT-RULES:shared:v1 -->"
 DEFAULT_SOURCE_ROOT = Path("D:/dotclaude/dotclaude-ecosystem/agent-rules")
 TSIGNAL_REPO = Path("D:/APPS/Tsignal 5.0")
 LOCK_TIMEOUT_S = 10.0
+# Read at import, so the record names the copy that runs, not a later edit of it.
+SCRIPT = {
+    "path": str(Path(__file__).resolve()),
+    "sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+    "python": platform.python_version(),
+}
+RESOLVED = {"committed", "rolled_back"}
 
 
 class SyncError(RuntimeError):
@@ -89,6 +98,7 @@ class Plan:
     before: Image
     payload: bytes
     installed: Image | None = None
+    op_id: str = ""
 
     @property
     def path(self) -> Path:
@@ -116,30 +126,49 @@ def _expect(path: Path, expected: Image) -> None:
 
 
 def _save(path: Path, data: bytes) -> None:
-    with path.open("xb") as handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
+    handle = path.open("xb")
+    try:
+        with handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        path.unlink(missing_ok=True)  # Ours: "xb" just created it. An empty lock would look foreign.
+        raise
     if path.read_bytes() != data:
         raise SyncError(f"{path}: readback mismatch")
 
 
-@contextmanager
-def _lock(path: Path):
-    path.parent.mkdir(parents=True, exist_ok=True)
+def _lock_state(path: Path, op_id: str) -> tuple[Path, bytes, str]:
+    """The lock names its operation, so a leftover one can be attributed."""
     lock = path.parent / f".{path.name}.agent-rules.lock"
-    token = f"pid={os.getpid()} nonce={secrets.token_hex(16)}\n".encode()
+    token = f"agent-rules operation {op_id}\n".encode()
+    try:
+        data = _snapshot(lock).data
+    except (SyncError, OSError):
+        return lock, token, "foreign"
+    return lock, token, "absent" if data is None else "own" if data == token else "foreign"
+
+
+@contextmanager
+def _lock(path: Path, op_id: str):
+    """Take the target lock, or adopt the one this same operation left behind.
+
+    It is released only once the operation has a recorded outcome. Without one the
+    lock stays, as after process death, so recovery can still be run or repeated.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
     deadline = time.monotonic() + LOCK_TIMEOUT_S
     while True:
-        try:
-            handle = lock.open("xb")
+        lock, token, state = _lock_state(path, op_id)
+        if state == "own":
             break
+        try:
+            _save(lock, token)
         except FileExistsError:
             if time.monotonic() >= deadline:
                 raise SyncError(f"{path}: lock timeout at {lock}")
             time.sleep(0.1)
-    with handle:
-        handle.write(token)
     owner = _snapshot(lock)
     if owner.data != token:
         raise SyncError(f"{lock}: lock ownership lost")
@@ -149,10 +178,24 @@ def _lock(path: Path):
         previous = sys.exc_info()[1]
         try:
             _expect(lock, owner)
-            lock.unlink()
+            if _outcome(_operations_root() / op_id) in RESOLVED | {"incomplete"}:
+                lock.unlink()
         except (SyncError, OSError) as exc:
             detail = f"{previous}. " if previous else ""
             raise SyncError(f"{detail}Lock release failed: {exc}") from exc
+
+
+def _staging_prefix(path: Path, op_id: str) -> str:
+    return f".{path.name}.{op_id}."
+
+
+def _install_new(tmp: Path, path: Path) -> None:
+    """Install an absent target. An intervening creation fails, it is not overwritten."""
+    if os.name == "nt":
+        os.rename(tmp, path)  # Refuses an existing destination and never leaves two names.
+    else:
+        os.link(tmp, path)
+        tmp.unlink()
 
 
 def _write_atomic(plan: Plan, lock: tuple[Path, Image], *, undo: bool = False) -> None:
@@ -167,7 +210,7 @@ def _write_atomic(plan: Plan, lock: tuple[Path, Image], *, undo: bool = False) -
         _expect(path, Image(None))
         return
 
-    fd, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    fd, name = tempfile.mkstemp(prefix=_staging_prefix(path, plan.op_id), suffix=".tmp", dir=path.parent)
     tmp = Path(name)
     try:
         with os.fdopen(fd, "wb") as handle:
@@ -184,9 +227,7 @@ def _write_atomic(plan: Plan, lock: tuple[Path, Image], *, undo: bool = False) -
         if not undo:
             plan.installed = staged
         if expected.data is None:
-            # An intervening creation fails instead of being overwritten.
-            os.link(tmp, path)
-            tmp.unlink()
+            _install_new(tmp, path)
         else:
             os.replace(tmp, path)
         _expect(path, staged)
@@ -467,65 +508,297 @@ def _plan(spec: TargetSpec, source_root: Path, init: bool, show_diff: bool,
     return Plan(result, before, payload)
 
 
-def _backup_batch(changes: list[Plan]) -> Path:
-    root = Path(tempfile.gettempdir()).resolve() / "agent-rules-backups"
+def _operations_root() -> Path:
+    return Path.home().resolve() / ".claude" / "state" / "agent-rules-ops"
+
+
+@contextmanager
+def _owner_lock(folder: Path):
+    """Held for a whole write or recovery. The OS drops it when the process dies."""
+    with (folder / "owner.lock").open("rb") as handle:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise SyncError(f"{folder.name}: the owner process is still active") from exc
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def _sync_dir(path: Path) -> None:
+    if os.name != "nt":  # Windows cannot fsync a directory.
+        fd = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def _save_json(path: Path, value: dict) -> None:
+    """Appears under its final name only when complete."""
+    part = path.with_name(f"{path.name}.{secrets.token_hex(4)}.part")
+    _save(part, (json.dumps(value, indent=2) + "\n").encode("utf-8"))
+    os.rename(part, path)
+    _sync_dir(path.parent)
+
+
+def _utc() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def _begin_operation(stack: ExitStack, plans: list[Plan], sources: dict[Path, Image],
+                     source_root: Path, approval: dict | None) -> Path:
+    """Persist preimages and the full target list before any lock or replacement."""
+    root = _operations_root()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     if root.is_symlink() or root.resolve() != root.absolute():
-        raise SyncError(f"{root}: refusing redirected backup directory")
-    folder = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=root))
-    records = []
-    for i, plan in enumerate(changes):
-        key = hashlib.sha256(os.fsencode(plan.path.resolve())).hexdigest()[:16]
-        path = folder / f"{i:04d}-{key}-{plan.path.name}.bak"
-        _save(path, plan.before.data or b"")
-        plan.result.backup_path = path
-        records.append({
-            "name": plan.result.spec.name, "path": str(plan.path.resolve()),
-            "backup": path.name, "existed": plan.before.data is not None,
-            "mode": plan.before.mode, "before_sha256": plan.before.digest,
-            "after_sha256": plan.result.file_sha256,
+        raise SyncError(f"{root}: refusing redirected operation directory")
+    op_id = f"{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}-{secrets.token_hex(8)}"
+    folder = root / op_id
+    folder.mkdir(mode=0o700)
+    (folder / "owner.lock").touch()
+    stack.enter_context(_owner_lock(folder))
+    targets = []
+    for i, plan in enumerate(plans):
+        backup = folder / f"{i:04d}.bak"
+        _save(backup, plan.before.data or b"")
+        plan.op_id = op_id
+        if plan.result.changed:
+            plan.result.backup_path = backup
+        targets.append({
+            "name": plan.result.spec.name, "path": str(plan.path.resolve()), "backup": backup.name,
+            "existed": plan.before.data is not None, "mode": plan.before.mode,
+            "before_sha256": plan.before.digest, "after_sha256": plan.result.file_sha256,
             "source_checksum": plan.result.checksum,
         })
-    manifest = json.dumps({"version": 1, "targets": records}, indent=2) + "\n"
-    _save(folder / "manifest.json", manifest.encode("utf-8"))
+    head = _git(source_root, "rev-parse", "HEAD")
+    _save_json(folder / "operation.json", {
+        "version": 2, "operation": op_id, "created_utc": _utc(),
+        "owner": {"host": platform.node(), "pid": os.getpid(),
+                  "user": os.environ.get("USERNAME") or os.environ.get("USER")},
+        "script": SCRIPT,
+        "source": {"root": str(source_root), "commit": head.stdout.strip() if head.returncode == 0 else None,
+                   "sha256": {path.relative_to(source_root).as_posix(): image.digest
+                              for path, image in sorted(sources.items())}},
+        "approval": approval,
+        "targets": targets,
+    })
+    _sync_dir(root)
+    _sync_dir(root.parent)
+    print(f"operation: {op_id} record={folder}", file=sys.stderr, flush=True)
     return folder
 
 
-def verify_backups(folder: Path, specs: list[TargetSpec]) -> dict[str, str]:
-    """Read-only consistency check. A manifest can never supply a write destination."""
+def _load_operation(folder: Path) -> dict:
     try:
-        manifest = json.loads(_read_text(folder / "manifest.json"))
-    except ValueError as exc:
-        raise SyncError("invalid recovery manifest") from exc
-    if (not isinstance(manifest, dict) or manifest.get("version") != 1
-            or not isinstance(manifest.get("targets"), list) or not manifest["targets"]):
-        raise SyncError("unsupported or empty recovery manifest")
+        record = json.loads(_read_text(folder / "operation.json"))
+        targets = record["targets"]
+        valid = (record["version"] == 2 and record["operation"] == folder.name
+                 and len({t["name"] for t in targets}) == len(targets) > 0
+                 and all(isinstance(t["path"], str) and isinstance(t["mode"], int)
+                         and t["existed"] is (t["before_sha256"] is not None)
+                         and re.fullmatch("[0-9a-f]{64}", t["after_sha256"]) for t in targets)
+                 and isinstance(record["owner"]["host"], str))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SyncError(f"{folder.name}: invalid operation record") from exc
+    if not valid:
+        raise SyncError(f"{folder.name}: invalid operation record")
+    return record
+
+
+def _outcome(folder: Path) -> str:
+    """Latest recorded outcome. None at all means the process died before it finished."""
+    files = sorted(folder.glob("outcome-*.json"))
+    if not files:
+        return "interrupted"
+    try:
+        state = json.loads(_read_text(files[-1]))["state"]
+    except (SyncError, KeyError, TypeError, ValueError):
+        return "unreadable"
+    return state if state in RESOLVED | {"incomplete"} else "unreadable"
+
+
+def _record_outcome(folder: Path, state: str, **evidence) -> None:
+    number = len(list(folder.glob("outcome-*.json"))) + 1
+    _save_json(folder / f"outcome-{number:04d}.json",
+               {"state": state, "utc": _utc(), "script": SCRIPT, **evidence})
+
+
+def _require_resolved(paths: set[Path], own: Path | None = None) -> None:
+    # A folder without operation.json died while preparing, before any lock or replacement.
+    for index in sorted(_operations_root().glob("*/operation.json")):
+        folder = index.parent
+        if folder == own or _outcome(folder) in RESOLVED:
+            continue
+        try:
+            covered = {Path(t["path"]) for t in _load_operation(folder)["targets"]}
+        except SyncError:
+            covered = paths  # Unknown coverage blocks everything.
+        if covered & paths:
+            raise SyncError(f"unresolved operation {folder.name} covers selected targets; "
+                            f"run --inspect-operation {folder.name}")
+
+
+def _inspect_target(folder: Path, index: int, record: dict, allowed: dict[str, Path]) -> dict:
+    """Read-only. The record never supplies a path: it must match the selection."""
+    report = {"name": record["name"], "path": record["path"], "state": "undetermined"}
+    path = allowed.get(record["name"])
+    if path is None or str(path.resolve()) != record["path"]:
+        return report | {"reason": "outside the selected targets", "selected": False}
+    report |= {"selected": True, "lock": _lock_state(path, folder.name)[2]}
+    before, after = record["before_sha256"], record["after_sha256"]
+    try:
+        saved = _snapshot(folder / f"{index:04d}.bak")
+        if saved.data is None or (saved.data != b"" if before is None else saved.digest != before):
+            return report | {"reason": "corrupt backup"}
+        prefix = _staging_prefix(path, folder.name)
+        siblings = list(path.parent.iterdir()) if path.parent.is_dir() else []
+        report["staging"] = [str(p) for p in siblings if p.name.startswith(prefix)]
+        info = path.lstat() if path.exists(follow_symlinks=False) else None
+        if info is not None and stat.S_ISREG(info.st_mode) and info.st_nlink != 1:
+            names = [str(p) for p in siblings if os.path.samestat(p.lstat(), info)]
+            origin = {n: "target" if Path(n).name == path.name else
+                      "staging" if n in report["staging"] else "unknown" for n in names}
+            report["links"] = {"device": info.st_dev, "inode": info.st_ino,
+                               "count": info.st_nlink, "names": origin}
+            if (before is None and info.st_nlink == 2 and sorted(origin.values()) == ["staging", "target"]
+                    and hashlib.sha256(path.read_bytes()).hexdigest() == after):
+                return report | {"state": "linked", "reason": "interrupted between link and unlink"}
+            return report | {"reason": "additional names not explained by this operation"}
+        current = _snapshot(path).digest
+    except (SyncError, OSError) as exc:
+        return report | {"reason": str(exc)}
+    state = "diverged"
+    if current in (before, after):
+        state = "unchanged" if before == after else "original" if current == before else "generated"
+    return report | {"state": state}
+
+
+def _report(folder: Path, specs: list[TargetSpec]) -> dict:
+    report = {"operation": folder.name, "state": "undetermined", "outcome": _outcome(folder),
+              "full_coverage": False, "blocking": True, "inspected_by": SCRIPT, "targets": []}
+    try:
+        record = _load_operation(folder)
+    except SyncError as exc:
+        return report | {"error": str(exc)}
     allowed = {spec.name: spec.path for spec in specs}
-    files = {p.name: p for p in folder.glob("*.bak")}
-    states = {}
-    for record in manifest["targets"]:
-        if not isinstance(record, dict):
-            raise SyncError("invalid backup record")
-        name, file = record.get("name"), record.get("backup")
-        if (not isinstance(name, str) or name in states or name not in allowed
-                or not isinstance(file, str) or file not in files
-                or record.get("path") != str(allowed[name].resolve())):
-            raise SyncError("backup target unknown, repeated or outside selection")
-        saved = _snapshot(files.pop(file))
-        before = record.get("before_sha256")
-        if (saved.data is None or "before_sha256" not in record
-                or record.get("existed") is not (before is not None)
-                or (before is not None and saved.digest != before)
-                or (before is None and saved.data != b"")):
-            raise SyncError(f"{name}: corrupt backup or invalid existence flag")
-        current = _snapshot(allowed[name]).digest
-        after = record.get("after_sha256")
-        if not isinstance(after, str) or len(after) != 64 or any(c not in "0123456789abcdef" for c in after):
-            raise SyncError(f"{name}: invalid postimage digest")
-        states[name] = "original" if current == before else "generated" if current == after else "diverged"
-    if files:
-        raise SyncError("unlisted backup files")
-    return states
+    targets = [_inspect_target(folder, i, t, allowed) for i, t in enumerate(record["targets"])]
+    states = {t["state"] for t in targets} - {"unchanged"}
+    if not states or "undetermined" in states:
+        state = "undetermined"
+    elif "diverged" in states:
+        state = "diverged"
+    elif len(states) == 1 and "linked" not in states:
+        state = f"all_{states.pop()}"
+    else:
+        state = "partial"
+    covered = all(t["selected"] for t in targets)
+    return report | {
+        "state": state, "full_coverage": covered, "targets": targets,
+        "blocking": not (state == "all_generated" and covered and report["outcome"] == "committed"),
+        "record": {k: record.get(k) for k in ("created_utc", "owner", "script", "source", "approval")},
+    }
+
+
+def operation_folder(op_id: str) -> Path:
+    folder = _operations_root() / op_id
+    if not re.fullmatch("[0-9A-Za-z-]+", op_id) or not folder.is_dir():
+        raise SyncError(f"unknown operation: {op_id}")
+    return folder
+
+
+def inspect_operation(op_id: str, specs: list[TargetSpec]) -> dict:
+    """Diagnose without writing. Only a committed, complete, fully covered result is not blocking."""
+    folder = operation_folder(op_id)
+    try:
+        with _owner_lock(folder):
+            owner = "gone"
+    except SyncError:
+        owner = "active"
+    except OSError:
+        owner = "unknown"
+    return _report(folder, specs) | {"owner_process": owner}
+
+
+def _require_recoverable(report: dict) -> None:
+    problems = [report["error"]] if "error" in report else []
+    if not problems and report["record"]["owner"]["host"] != platform.node():
+        problems.append("the operation belongs to another host")
+    closed = report["outcome"] in RESOLVED
+    for target in report["targets"]:
+        state, lock = target["state"], target.get("lock")
+        if not target["selected"] or (not closed and state in ("undetermined", "diverged")):
+            problems.append(f"{target['name']}: {state} {target.get('reason', '')}".rstrip())
+        elif lock == "foreign":
+            problems.append(f"{target['name']}: lock belongs to someone else")
+        elif not closed and lock == "absent" and state in ("generated", "linked") and report["outcome"] != "incomplete":
+            # Only a recorded incomplete rollback releases locks over installed content.
+            problems.append(f"{target['name']}: the operation's lock is missing")
+    if problems:
+        raise SyncError("recovery refused, nothing written: " + "; ".join(problems))
+
+
+def _confirmed(report: dict) -> bool:
+    """The targets hold exactly what the recorded outcome says."""
+    return report["full_coverage"] and (report["outcome"], report["state"]) in {
+        ("committed", "all_generated"), ("rolled_back", "all_original")}
+
+
+def recover_operation(op_id: str, specs: list[TargetSpec]) -> dict:
+    """Restore the originals of a dead operation, or refuse before the first write.
+
+    A resolved operation keeps its content; only its own leftover locks are released.
+    Staging names are reported and never removed.
+    """
+    folder = operation_folder(op_id)
+    by_name = {spec.name: spec for spec in specs}
+    with ExitStack() as stack:
+        stack.enter_context(_owner_lock(folder))
+        first = _report(folder, specs)
+        _require_recoverable(first)
+        closed = first["outcome"] in RESOLVED
+        locks = {}
+        for target in sorted(first["targets"], key=lambda t: t["path"]):
+            path = by_name[target["name"]].path
+            if not closed or target["lock"] == "own":
+                locks[path] = stack.enter_context(_lock(path, op_id))
+        if closed:
+            return first | {"recovery": "locks released", "confirmed": _confirmed(first)}
+        report = _report(folder, specs)
+        _require_recoverable(report)
+        plans, issues = [], []
+        for i, (target, record) in enumerate(zip(report["targets"], _load_operation(folder)["targets"], strict=True)):
+            spec, backup = by_name[target["name"]], folder / f"{i:04d}.bak"
+            try:
+                if target["state"] == "linked":
+                    _expect(*locks[spec.path])
+                    if _inspect_target(folder, i, record, {spec.name: spec.path}) != target:
+                        raise SyncError("changed during recovery")
+                    spec.path.unlink()  # The same file stays available under its staging name.
+                elif target["state"] == "generated":
+                    installed = _snapshot(spec.path)
+                    if installed.digest != record["after_sha256"]:
+                        raise SyncError("changed during recovery")
+                    before = Image(_snapshot(backup).data if record["existed"] else None, record["mode"])
+                    if before.digest != record["before_sha256"]:
+                        raise SyncError("backup changed during recovery")
+                    plans.append(Plan(TargetResult(spec, True, backup), before, b"", installed, op_id))
+            except (OSError, SyncError) as exc:
+                issues.append(f"{spec.path}: {exc}")
+        issues += _rollback(plans, locks)
+        final = _report(folder, specs)
+        state = "rolled_back" if final["state"] == "all_original" and not issues else "incomplete"
+        _record_outcome(folder, state, recovered_from=first, result=final["targets"], issues=issues)
+        if state == "incomplete":
+            raise SyncError(f"{op_id}: recovery INCOMPLETE, state={final['state']}: " + " | ".join(issues))
+        return final | {"outcome": state, "recovery": "originals restored", "confirmed": True}
 
 
 def _rollback(changes: list[Plan], locks: dict[Path, tuple[Path, Image]]) -> list[str]:
@@ -545,24 +818,41 @@ def _rollback(changes: list[Plan], locks: dict[Path, tuple[Path, Image]]) -> lis
                 raise SyncError("recovery readback mismatch")
         except (OSError, SyncError) as exc:
             issues.append(f"{plan.path}: {exc}")
+    return issues + _sync_parents(locks)
+
+
+def _sync_parents(paths) -> list[str]:
+    """Make replacements durable before an outcome claims them."""
+    issues = []
+    for parent in sorted({path.parent for path in paths}):
+        try:
+            _sync_dir(parent)
+        except OSError as exc:
+            issues.append(f"{parent}: {exc}")
     return issues
 
 
-def _commit(plans: list[Plan], sources: dict[Path, Image]) -> None:
+def _commit(plans: list[Plan], sources: dict[Path, Image], source_root: Path,
+            approval: dict | None) -> None:
+    paths = {p.path.resolve() for p in plans}
+    _require_resolved(paths)
     changes = [p for p in plans if p.result.changed]
     if not changes:
         return
+    specs = [p.result.spec for p in plans]
     with ExitStack() as stack:
-        locks = {path: stack.enter_context(_lock(path)) for path in sorted(p.path for p in plans)}
-        for plan in plans:
-            _expect(plan.path, plan.before)
-        for path, expected in sources.items():
-            _expect(path, expected)
-        folder = _backup_batch(changes)
-        selected = [p.result.spec for p in changes]
-        if set(verify_backups(folder, selected).values()) != {"original"}:
-            raise SyncError(f"{folder}: targets changed before installation")
+        folder = _begin_operation(stack, plans, sources, source_root, approval)
+        locks: dict[Path, tuple[Path, Image]] = {}
         try:
+            for path in sorted(p.path for p in plans):
+                locks[path] = stack.enter_context(_lock(path, folder.name))
+            _require_resolved(paths, own=folder)
+            for plan in plans:
+                _expect(plan.path, plan.before)
+            for path, expected in sources.items():
+                _expect(path, expected)
+            if _report(folder, specs)["state"] != "all_original":
+                raise SyncError("targets changed before installation")
             for plan in changes:
                 _write_atomic(plan, locks[plan.path])
             for plan in plans:
@@ -570,25 +860,33 @@ def _commit(plans: list[Plan], sources: dict[Path, Image]) -> None:
                 _expect(plan.path, plan.installed or plan.before)
             for path, expected in sources.items():
                 _expect(path, expected)
-            if set(verify_backups(folder, selected).values()) != {"generated"}:
+            if _report(folder, specs)["state"] != "all_generated":
                 raise SyncError("postimage verification failed")
+            if issues := _sync_parents(locks):
+                raise SyncError(" | ".join(issues))
+            _record_outcome(folder, "committed")
         except BaseException as exc:
+            if _outcome(folder) == "committed":  # Verified and recorded: undoing it now would contradict the record.
+                raise SyncError(f"{exc}. The operation is committed: {folder}") from exc
             issues = _rollback(changes, locks)
+            _record_outcome(folder, "incomplete" if issues else "rolled_back", error=str(exc), issues=issues)
             state = "INCOMPLETE: " + " | ".join(issues) if issues else "complete"
-            raise SyncError(f"{exc}. Rollback {state}. Recovery files: {folder}") from exc
+            raise SyncError(f"{exc}. Rollback {state}. Operation: {folder}") from exc
 
 
 def _manifest(results: list[TargetResult]) -> dict:
     return {"version": 1, "sha256": {r.spec.name: r.file_sha256 for r in results}}
 
 
-def _verify_manifest(path: Path, results: list[TargetResult]) -> None:
+def _verify_manifest(path: Path, results: list[TargetResult]) -> dict:
+    data = path.read_bytes()
     try:
-        expected = json.loads(_read_text(path))
+        expected = json.loads(data.decode("utf-8-sig"))
     except ValueError as exc:
         raise SyncError(f"{path}: invalid JSON manifest") from exc
     if expected != _manifest(results):
         raise DriftError(f"{path}: full file content or selected targets differ from reviewed manifest")
+    return {"manifest": str(path.resolve()), "sha256": hashlib.sha256(data).hexdigest()}
 
 
 def sync_batch(
@@ -628,11 +926,10 @@ def sync_batch(
         error = SyncError if fatal else DriftError
         raise error("\n".join(problems))
     results = [p.result for p in plans]
-    if manifest is not None:
-        _verify_manifest(manifest, results)
+    approval = _verify_manifest(manifest, results) if manifest is not None else None
     if write:
         validate_source_root(source_root, rels)
-        _commit(plans, sources)
+        _commit(plans, sources, source_root, approval)
     return results
 
 
@@ -708,8 +1005,13 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     action.add_argument("--write", action="store_true", help="Write managed blocks")
     action.add_argument("--candidate-manifest", action="store_true",
                         help="Print proposed complete-file hashes for review without writing")
-    action.add_argument("--verify-backup", type=Path,
-                        help="Verify a backup directory and classify current targets without writing")
+    action.add_argument("--inspect-operation", metavar="ID",
+                        help="Diagnose a recorded operation without writing; code 3 means blocking")
+    action.add_argument("--recover-operation", metavar="ID",
+                        help="Restore the originals of an interrupted operation or refuse")
+    parser.add_argument("--edits-paused", action="store_true",
+                        help="Confirm the agreed no-edit window that --recover-operation needs")
+    parser.add_argument("--json", action="store_true", help="Machine-readable operation report")
     parser.add_argument("--expect-manifest", type=Path,
                         help="Require reviewed hashes for the exact set of complete outputs")
     parser.add_argument("--init-managed-blocks", action="store_true", help="Insert missing managed blocks")
@@ -731,11 +1033,26 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def _print_report(report: dict, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(report, indent=2))
+        return
+    print(" ".join(f"{key}={report[key]}" for key in (
+        "operation", "state", "outcome", "full_coverage", "blocking", "owner_process", "recovery",
+        "confirmed", "error",
+    ) if key in report))
+    for target in report["targets"]:
+        print(" ".join([f"{target['name']}:"] + [f"{key}={target[key]}" for key in (
+            "state", "lock", "reason", "links", "staging") if target.get(key)]))
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv or sys.argv[1:])
     source_root = args.source_root.resolve()
     write = bool(args.write)
     show_diff = bool(args.diff)
+    if not args.quiet:
+        print(f"script: {SCRIPT['path']} sha256={SCRIPT['sha256']}", file=sys.stderr)
 
     try:
         specs = target_specs(source_root, args.repo)
@@ -749,14 +1066,17 @@ def main(argv: list[str] | None = None) -> int:
                 raise SyncError(f"unknown target filter(s): {', '.join(sorted(missing))}")
         if not specs:
             raise SyncError("no targets selected")
-        if args.verify_backup:
+        op_id = args.inspect_operation or args.recover_operation
+        if op_id:
             if args.expect_manifest or args.init_managed_blocks:
-                raise SyncError("backup verification does not render targets")
-            states = verify_backups(args.verify_backup, specs)
-            if not args.quiet:
-                for name, state in states.items():
-                    print(f"{name}: backup=verified current={state}")
-            return 2 if "diverged" in states.values() else 0
+                raise SyncError("operation commands do not render targets")
+            if args.recover_operation and not args.edits_paused:
+                raise SyncError("agree a window without edits to the targets, then pass --edits-paused")
+            action = recover_operation if args.recover_operation else inspect_operation
+            report = action(op_id, specs)
+            _print_report(report, args.json)
+            done = report["confirmed"] if args.recover_operation else not report["blocking"]
+            return 0 if done else 3
         results = sync_batch(specs, source_root, init=args.init_managed_blocks,
                              write=write, show_diff=show_diff, manifest=args.expect_manifest)
 
